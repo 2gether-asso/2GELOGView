@@ -277,7 +277,7 @@ function mountTmdbCachePanel(root, events) {
 }
 
 /**
- * Rendu de la vue Admin (mode ?admin) : rapport d'anomalies + rétrospective complète
+ * Rendu de la vue Admin (Espace Admin, connexion Discord) : rapport d'anomalies + rétrospective complète
  * année par année, pour permettre l'analyse a posteriori (bilans annuels).
  * @param {HTMLElement} container
  * @param {Array<Object>} events - Tous les événements du dépôt (non filtrés)

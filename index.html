@@ -98,7 +98,7 @@
                  - slate/neutre = action par défaut, non destructive.
                  - accent (indigo) = action phare (max. 1-2 par surface : Rétrospective, Aujourd'hui).
                  - danger (rose)  = destructeur/annuler/effacer/live uniquement.
-                 - warning (amber)= réservé aux outils Admin/organisateur (verrouillés par ?admin).
+                 - warning (amber)= réservé aux outils Admin/organisateur (réservés aux comptes Discord autorisés).
                Le bleu-violet de marque Discord (#5865F2) reste réservé au seul CTA "Rejoindre le
                salon" de la modale d'événement (lien sortant vers Discord) - pas aux outils admin. */
             --role-accent: #6366f1;
@@ -694,7 +694,7 @@
             </button>
             <div id="btn-go-home" role="button" tabindex="0" aria-label="Retour à l'accueil" title="Retour à l'accueil : réinitialise les filtres, la recherche et la vue" class="flex items-center cursor-pointer">
                 <h1 class="text-sm font-black tracking-wider text-slate-100 uppercase">
-                    2GELOG <span id="app-version-badge" class="hidden sm:inline text-indigo-400 font-bold text-2xs bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 normal-case tracking-normal ml-1">Planning V3.0</span>
+                    2GELOG <span id="app-version-badge" class="hidden sm:inline text-indigo-400 font-bold text-2xs bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 normal-case tracking-normal ml-1">Planning V3.1</span>
                     <span id="seasonal-badge" class="hidden font-bold text-2xs px-2 py-0.5 rounded border normal-case tracking-normal ml-1"></span>
                 </h1>
             </div>
@@ -807,24 +807,29 @@
                 <svg id="theme-toggle-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="theme-icon theme-icon-hidden absolute w-4 h-4 shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="22"></line><line x1="2" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="22" y2="12"></line><line x1="4.6" y1="4.6" x2="6.8" y2="6.8"></line><line x1="17.2" y1="17.2" x2="19.4" y2="19.4"></line><line x1="4.6" y1="19.4" x2="6.8" y2="17.2"></line><line x1="17.2" y1="6.8" x2="19.4" y2="4.6"></line></svg>
             </button>
 
-            <!-- Outils d'organisateur (admin/kiosque/discord) : regroupés derrière un seul menu
-                 "⋯" plutôt qu'en boutons séparés (V2.2) - masqué par défaut, révélé par
-                 setupAdminMode() dans main.js (?admin dans l'URL, pas une vraie sécurité, voir
-                 config.js). Les IDs/handlers de chaque outil sont inchangés, seul leur parent a
-                 changé (voir setupAdminToolsMenu() dans main.js pour l'ouverture/fermeture). -->
-            <div id="admin-tools-menu" class="hidden relative">
-                <button id="btn-admin-tools-toggle" title="Outils organisateur" aria-label="Outils organisateur" aria-haspopup="true" aria-expanded="false" class="text-xxs font-bold text-amber-400 hover:text-amber-300 hover:bg-amber-500/20 px-2.5 py-1.5 rounded-lg border border-amber-500/20 bg-amber-500/10 transition-all">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"></circle><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"></circle></svg>
+            <!-- Compte organisateur (V3.1) : connexion Discord (voir DiscordAuth.js / setupAdminMode()
+                 dans main.js) qui remplace l'ancien mot de passe ?admin. Toujours visible (petite
+                 icône Discord) ; les outils d'organisateur (#admin-tools-items) ne sont révélés que
+                 si l'ID du compte connecté figure dans CONFIG.DISCORD_AUTH.ADMIN_IDS. Les IDs des
+                 outils existants (export Discord, kiosque, admin) sont inchangés. -->
+            <div id="admin-tools-menu" class="relative">
+                <button id="btn-admin-tools-toggle" title="Connexion organisateur (Discord)" aria-label="Compte organisateur" aria-haspopup="true" aria-expanded="false" class="relative flex items-center justify-center w-7 h-7 text-slate-400 hover:text-white hover:bg-[#5865f2]/30 rounded-lg border border-white/5 bg-white/5 transition-all overflow-visible">
+                    <span id="account-toggle-icon"><svg viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"></path></svg></span>
+                    <img id="account-toggle-avatar" alt="" class="hidden w-7 h-7 rounded-lg object-cover">
+                    <span id="admin-anomaly-dot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[var(--surface-0)]" aria-hidden="true"></span>
                 </button>
                 <div id="admin-tools-dropdown" class="hidden absolute right-0 top-full mt-1 z-30 glass-panel rounded-xl p-1.5 shadow-2xl w-60 flex flex-col gap-0.5 text-left">
+                    <div id="account-panel" class="px-2.5 py-2 text-xxs"></div>
+                    <div id="admin-tools-items" class="hidden flex-col gap-0.5">
+                    <div class="h-px bg-white/10 my-0.5" aria-hidden="true"></div>
                     <button id="btn-export-discord" title="Copier un message Discord annonçant le programme de la semaine" aria-label="Copier un message Discord" class="flex items-center gap-2 text-xxs font-bold text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M4 12a8 8 0 1 1 8 8H8l-4 3z"></path></svg>
                         Copier un message Discord
                     </button>
-                    <a id="btn-trigger-webhook" href="https://github.com/2gether-asso/2GELOGView/actions/workflows/jekyll-gh-pages.yml" target="_blank" rel="noopener" title="Ouvre la page GitHub Actions : cliquez « Run workflow », cochez « Poster le programme de la semaine sur Discord », puis lancez." aria-label="Lancer le digest Discord" class="flex items-center gap-2 text-xxs font-bold text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><polygon points="13 2 4 14 11 14 10 22 20 10 13 10"></polygon></svg>
-                        Lancer le digest Discord
-                    </a>
+                    <button id="btn-prog-builder" title="Composer l'image du programme de la semaine et l'envoyer sur Discord" aria-label="Prog Builder" class="flex items-center gap-2 text-xxs font-bold text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="8.5" cy="9.5" r="1.5"></circle><path d="M21 16l-5-5l-4 4l-2-2l-6 6"></path></svg>
+                        Prog Builder
+                    </button>
                     <button id="btn-kiosk-mode" title="Mode Kiosque : showcase plein écran façon Netflix, Aujourd'hui + défilement du reste du mois" aria-label="Mode Kiosque" class="flex items-center gap-2 text-xxs font-bold text-slate-300 hover:text-white hover:bg-white/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><line x1="8" y1="20" x2="16" y2="20"></line><line x1="12" y1="16" x2="12" y2="20"></line></svg>
                         Mode Kiosque
@@ -832,8 +837,18 @@
                     <div class="h-px bg-white/10 my-0.5" aria-hidden="true"></div>
                     <button id="btn-admin-view" aria-label="Mode Admin" class="flex items-center gap-2 text-xxs font-bold text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3 8-7 9c-4-1-7-4-7-9V6z"></path><line x1="12" y1="9" x2="12" y2="13"></line><circle cx="12" cy="16" r="0.6" fill="currentColor" stroke="none"></circle></svg>
-                        Mode Admin
+                        Espace Admin
                         <span id="admin-anomaly-badge" title="Anomalies détectées dans le tableur" class="hidden ml-auto shrink-0 text-3xs font-black bg-rose-500 text-white rounded-full px-1.5 py-0.5"></span>
+                    </button>
+                    </div>
+                    <div class="h-px bg-white/10 my-0.5" aria-hidden="true"></div>
+                    <button id="btn-discord-login" class="hidden flex items-center justify-center gap-2 text-xxs font-bold text-white bg-[#5865f2] hover:bg-[#4752c4] px-2.5 py-2 rounded-lg transition-all w-full">
+                        <svg viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"></path></svg>
+                        Se connecter avec Discord
+                    </button>
+                    <button id="btn-discord-logout" class="hidden flex items-center gap-2 text-xxs font-bold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+                        Se déconnecter
                     </button>
                 </div>
             </div>
@@ -1651,14 +1666,19 @@
             <div class="flex items-center justify-between mb-6">
                 <h2 class="flex items-center gap-2 text-xl font-black text-white">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5 text-amber-400 shrink-0" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3 8-7 9c-4-1-7-4-7-9V6z"></path><line x1="12" y1="9" x2="12" y2="13"></line><circle cx="12" cy="16" r="0.6" fill="currentColor" stroke="none"></circle></svg>
-                    Mode Admin — Statistiques & anomalies
+                    Espace Admin
                 </h2>
                 <button id="btn-close-admin" class="flex items-center gap-1.5 p-2 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 transition-all font-bold text-sm">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="w-4 h-4" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>
                     Fermer
                 </button>
             </div>
+            <div class="flex items-center gap-1 mb-6 bg-black/20 p-1 rounded-xl border border-white/5 w-fit" role="tablist" aria-label="Sections de l'Espace Admin">
+                <button data-admin-tab="stats" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Statistiques & anomalies</button>
+                <button data-admin-tab="prog" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Prog Builder</button>
+            </div>
             <div id="admin-content"></div>
+            <div id="prog-builder-content" class="hidden"></div>
         </div>
     </div>
 

@@ -14,6 +14,11 @@ import { fetchCurrentPoll, submitVote, getMyVote } from './services/PollService.
 import { renderPoll } from './ui/PollView.js';
 import { initMeetupMap, updateMeetupMap, groupEventsByCity, cityLabel, getKnownCityKeys } from './ui/MeetupMapView.js';
 import { renderAdminView } from './ui/AdminView.js';
+import { mountProgBuilder } from './ui/ProgBuilderView.js';
+import {
+    handleDiscordRedirect, startDiscordLogin, logoutDiscord, getDiscordSession, isDiscordAdmin,
+    isDiscordAuthConfigured, discordDisplayName, discordAvatarUrl
+} from './services/DiscordAuth.js';
 import { StatsService } from './services/StatsService.js';
 import { SearchEngine } from './services/SearchEngine.js';
 import { IcsExporter } from './services/IcsExporter.js';
@@ -266,7 +271,7 @@ function renderDashboardStats(events) {
 
     // Top 3 organisateurs (temps cumulé) de l'année en cours : même donnée que la
     // rétrospective admin (StatsService.byHost), condensée ici pour rester visible sans
-    // passer par le mode ?admin.
+    // passer par l'Espace Admin.
     const hostsContainer = document.getElementById('stat-hosts-container');
     const topHosts = topN(stats.byHost, 3);
     hostsContainer.innerHTML = topHosts.length === 0
@@ -1412,8 +1417,22 @@ function setupOnboardingTour() {
 // documentée nulle part avant aujourd'hui) ont dû être reconstruites depuis les diffs réels.
 const PATCH_NOTES_HISTORY = [
     {
-        version: "2026-09-16",
+        version: "2026-11-29",
         label: CONFIG.APP_VERSION,
+        sections: [
+            {
+                title: "🚀 Nouveautés",
+                items: [
+                    "🔐 Espace organisateur via Discord : connexion avec son compte Discord (icône dans l'en-tête) à la place de l'ancien mot de passe ?admin - les comptes autorisés accèdent directement à tous les outils d'administration.",
+                    "🖼️ Prog Builder (Espace Admin) : compose une jolie image du programme de la semaine (fond, couleur d'accent, accroche, note, sessions à inclure) avec aperçu en direct, puis l'envoie sur Discord, la télécharge ou la copie.",
+                    "📅 Le programme de la semaine est désormais posté automatiquement sur Discord chaque lundi matin, avec le même rendu que le Prog Builder."
+                ]
+            }
+        ]
+    },
+    {
+        version: "2026-09-16",
+        label: "V3.0",
         sections: [
             {
                 title: "🚀 Nouveautés",
@@ -2365,11 +2384,6 @@ function setupThemeToggle() {
     });
 }
 
-async function sha256Hex(text) {
-    const buffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-    return [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 // Menu déroulant "⋯" regroupant les outils d'organisateur (V2.2, voir #admin-tools-menu dans
 // index.html) — même mécanique clic-dehors-pour-fermer que le popover du mini-calendrier
 // (setupMiniCalendar) : pas un vrai overlay géré par setupEscapeToClose(), juste un petit menu.
@@ -2399,43 +2413,112 @@ function setupAdminToolsMenu() {
     });
 }
 
-// Verrou du mode admin : protection côté client uniquement (site 100% statique,
-// sans backend possible). Ça décourage un visiteur curieux, pas un attaquant
-// déterminé qui lirait le code source — voir le commentaire dans config.js.
-function setupAdminMode() {
-    const isAdmin = new URLSearchParams(window.location.search).has('admin');
-    if (!isAdmin) return;
+// Espace Admin (V3.1) : accès par connexion Discord (voir DiscordAuth.js) plutôt que par
+// l'ancien mot de passe ?admin. Le menu compte (#admin-tools-menu) est toujours visible ; les
+// outils d'organisateur n'y apparaissent que si l'ID Discord connecté est dans
+// CONFIG.DISCORD_AUTH.ADMIN_IDS. ⚠️ Vérification côté navigateur = simple masquage d'interface
+// (site statique, données publiques) ; l'envoi Discord du Prog Builder est re-vérifié par n8n.
+let progBuilder = null;
 
-    const btnAdmin = document.getElementById('btn-admin-view');
+function renderAccountUi() {
+    const session = getDiscordSession();
+    const admin = isDiscordAdmin(session);
+    const panel = document.getElementById('account-panel');
+    const toggle = document.getElementById('btn-admin-tools-toggle');
+    const avatar = document.getElementById('account-toggle-avatar');
+    const icon = document.getElementById('account-toggle-icon');
+
+    if (session) {
+        const name = escapeHtml(discordDisplayName(session.user));
+        panel.innerHTML = `
+            <div class="flex items-center gap-2">
+                <img src="${escapeHtml(discordAvatarUrl(session.user))}" alt="" class="w-8 h-8 rounded-full shrink-0">
+                <div class="min-w-0">
+                    <div class="font-bold text-slate-200 truncate">${name}</div>
+                    <div class="text-3xs ${admin ? 'text-amber-400' : 'text-slate-500'}">${admin ? 'Organisateur' : 'Aucun accès organisateur'}</div>
+                </div>
+            </div>
+            ${admin ? '' : `<p class="text-3xs text-slate-500 mt-2 leading-relaxed">Pour obtenir l'accès, transmettez cet identifiant à un admin : <code class="select-all text-slate-300">${escapeHtml(session.user.id)}</code></p>`}
+        `;
+        avatar.src = discordAvatarUrl(session.user);
+        avatar.classList.remove('hidden');
+        icon.classList.add('hidden');
+        toggle.classList.toggle('ring-2', admin);
+        toggle.classList.toggle('ring-amber-400/60', admin);
+        toggle.title = `${discordDisplayName(session.user)}${admin ? ' · Outils organisateur' : ''}`;
+    } else {
+        panel.innerHTML = `
+            <div class="font-bold text-slate-200">Espace organisateur</div>
+            <p class="text-3xs text-slate-500 mt-1 leading-relaxed">${isDiscordAuthConfigured()
+                ? "Connectez-vous avec votre compte Discord : les organisateurs autorisés accèdent aux outils d'administration."
+                : "Connexion Discord pas encore configurée (CONFIG.DISCORD_AUTH.CLIENT_ID)."}</p>
+        `;
+        avatar.classList.add('hidden');
+        icon.classList.remove('hidden');
+        toggle.classList.remove('ring-2', 'ring-amber-400/60');
+        toggle.title = 'Connexion organisateur (Discord)';
+    }
+
+    const items = document.getElementById('admin-tools-items');
+    items.classList.toggle('hidden', !admin);
+    items.classList.toggle('flex', admin);
+    const login = document.getElementById('btn-discord-login');
+    login.classList.toggle('hidden', Boolean(session));
+    login.disabled = !isDiscordAuthConfigured();
+    login.classList.toggle('opacity-50', !isDiscordAuthConfigured());
+    document.getElementById('btn-discord-logout').classList.toggle('hidden', !session);
+    document.getElementById('admin-anomaly-dot').classList.toggle('hidden', !admin || dataAnomalies.length === 0);
+
+    // Session expirée/déconnexion pendant que l'Espace Admin est ouvert : on le referme.
+    if (!admin) document.getElementById('admin-overlay').classList.add('hidden');
+}
+
+async function setupAdminMode() {
     const overlay = document.getElementById('admin-overlay');
     const content = document.getElementById('admin-content');
+    const progRoot = document.getElementById('prog-builder-content');
+    const tabs = [...document.querySelectorAll('[data-admin-tab]')];
 
-    // Export Discord, lien de déclenchement du digest webhook, mode Kiosque et Admin : plutôt
-    // des outils d'organisateur que d'usage courant, regroupés derrière le menu "⋯" (voir
-    // #admin-tools-menu dans index.html / setupAdminToolsMenu() plus bas) pour ne pas encombrer
-    // l'en-tête des visiteurs classiques.
-    document.getElementById('admin-tools-menu').classList.remove('hidden');
+    // Boutons câblés AVANT l'attente du retour Discord : le menu reste utilisable même si
+    // la lecture du profil Discord traîne.
+    document.getElementById('btn-discord-login').addEventListener('click', startDiscordLogin);
+    document.getElementById('btn-discord-logout').addEventListener('click', async () => {
+        await logoutDiscord();
+        renderAccountUi();
+        showToast('Déconnecté');
+    });
 
-    const openAdmin = () => {
+    const selectTab = (tab) => {
+        tabs.forEach(btn => {
+            const active = btn.dataset.adminTab === tab;
+            btn.classList.toggle('bg-amber-500/20', active);
+            btn.classList.toggle('text-amber-200', active);
+            btn.classList.toggle('text-slate-400', !active);
+            btn.setAttribute('aria-selected', String(active));
+        });
+        content.classList.toggle('hidden', tab !== 'stats');
+        progRoot.classList.toggle('hidden', tab !== 'prog');
+        if (tab === 'prog') {
+            if (!progBuilder) progBuilder = mountProgBuilder(progRoot, () => repo.getAll());
+            else progBuilder.refresh();
+        }
+    };
+    tabs.forEach(btn => btn.addEventListener('click', () => selectTab(btn.dataset.adminTab)));
+
+    const openAdmin = (tab = 'stats') => {
+        // Re-vérifié à chaque ouverture : la session a pu expirer depuis le chargement de la page.
+        if (!isDiscordAdmin()) {
+            renderAccountUi();
+            showToast('Accès réservé aux organisateurs connectés avec Discord.');
+            return;
+        }
         renderAdminView(content, repo.getAll(), dataAnomalies);
+        selectTab(tab);
         overlay.classList.remove('hidden');
     };
 
-    btnAdmin.addEventListener('click', async () => {
-        if (sessionStorage.getItem('admin:unlocked') === '1') {
-            openAdmin();
-            return;
-        }
-        const attempt = window.prompt("Mot de passe administrateur :");
-        if (attempt === null) return;
-        const hash = await sha256Hex(attempt);
-        if (hash === CONFIG.ADMIN_PASSPHRASE_SHA256) {
-            sessionStorage.setItem('admin:unlocked', '1');
-            openAdmin();
-        } else {
-            window.alert("Mot de passe incorrect.");
-        }
-    });
+    document.getElementById('btn-admin-view').addEventListener('click', () => openAdmin('stats'));
+    document.getElementById('btn-prog-builder').addEventListener('click', () => openAdmin('prog'));
 
     document.getElementById('btn-close-admin').addEventListener('click', () => {
         overlay.classList.add('hidden');
@@ -2450,6 +2533,19 @@ function setupAdminMode() {
         overlay.classList.add('hidden');
         openEventById(row.dataset.eventId);
     });
+
+    renderAccountUi();
+    // Retour de Discord (#access_token=...) : traité sans bloquer le reste de l'initialisation.
+    const redirect = await handleDiscordRedirect();
+    if (redirect.status === 'ok') {
+        const session = getDiscordSession();
+        showToast(isDiscordAdmin(session)
+            ? `Connecté en tant que ${escapeHtml(discordDisplayName(session.user))} — outils organisateur disponibles`
+            : `Connecté en tant que ${escapeHtml(discordDisplayName(session.user))} — ce compte n'a pas d'accès organisateur`, { duration: 4000 });
+    } else if (redirect.status === 'error') {
+        showToast(`Connexion Discord échouée : ${escapeHtml(redirect.message)}`, { icon: Icons.xCircle('w-3.5 h-3.5 shrink-0 text-rose-300'), duration: 5000 });
+    }
+    if (redirect.status !== 'none') renderAccountUi();
 }
 
 let currentRetrospectiveYear = null;
@@ -3513,6 +3609,7 @@ function applyLoadedRows(rawRows) {
     const anomalyBadge = document.getElementById('admin-anomaly-badge');
     anomalyBadge.textContent = dataAnomalies.length;
     anomalyBadge.classList.toggle('hidden', dataAnomalies.length === 0);
+    document.getElementById('admin-anomaly-dot')?.classList.toggle('hidden', dataAnomalies.length === 0 || !isDiscordAdmin());
 
     repo.clear();
     rawRows.forEach(row => {

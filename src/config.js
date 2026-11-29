@@ -5,7 +5,7 @@ export const CONFIG = {
     // (déjà constaté) d'en oublier un et de se retrouver avec un titre/badge en retard sur ce que
     // le code fait réellement depuis un moment. Les entrées PLUS ANCIENNES de l'historique restent
     // des chaînes figées (ce sont des versions passées, elles ne doivent plus bouger).
-    APP_VERSION: "V3.0",
+    APP_VERSION: "V3.1",
 
     CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSVu8Z5ZxyDpRVG3eFFLuWH_iWKZyKuLWKvW617wBfAMT6no6UVah6HSqlhM8LDKjheEc4EBfSXgooM/pub?gid=0&single=true&output=csv",
 
@@ -52,16 +52,52 @@ export const CONFIG = {
     // toujours fiable, quel que soit son âge : cette limite ne s'applique qu'à l'incertain.
     LIVE_GRACE_HOURS: 6,
 
-    // Verrou du mode ?admin. ⚠️ Ce site est 100% statique (GitHub Pages) : ceci n'est
-    // PAS une vraie sécurité (le hash et la logique de vérification sont visibles dans
-    // le code source, contournables par quiconque sait lire du JS). Ça bloque juste les
-    // visiteurs occasionnels qui tomberaient sur ?admin par curiosité.
-    // Pour changer le mot de passe : calculez le SHA-256 hexadécimal du nouveau mot de
-    // passe (ex. dans la console du navigateur :
-    //   crypto.subtle.digest('SHA-256', new TextEncoder().encode('votre-mot-de-passe'))
-    //     .then(b => console.log([...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('')))
-    // ) puis collez le résultat ci-dessous.
-    ADMIN_PASSPHRASE_SHA256: "f36d4064fdd194db7ee4b51379b4fbec2cb988f5d70ab7161584c4f04a790823",
+    // Connexion organisateur via Discord (V3.1, remplace l'ancien mot de passe ?admin) - voir
+    // DiscordAuth.js et GUIDE_ADMIN.md pour la mise en place. OAuth2 "implicit grant" (scope
+    // `identify` uniquement) : aucun secret côté site, le navigateur récupère juste un jeton qui
+    // permet de lire l'identité du compte Discord, comparée à ADMIN_IDS ci-dessous.
+    // ⚠️ Site 100% statique : cette vérification côté navigateur ne fait que MASQUER l'interface
+    // admin (dont les données sont de toute façon publiques). La seule action réellement
+    // privilégiée - poster sur Discord depuis le Prog Builder - est re-vérifiée côté serveur par
+    // le proxy n8n (PROG_WEBHOOK_PROXY_URL), qui contrôle lui-même le jeton auprès de Discord.
+    DISCORD_AUTH: {
+        // ID client de l'application Discord (Discord Developer Portal → votre application →
+        // OAuth2 → Client ID). Laisser "" désactive la connexion (bouton affiché mais inactif).
+        CLIENT_ID: "1576635570954834090",
+        // URL de retour après connexion : doit figurer EXACTEMENT dans la liste "Redirects" de
+        // l'application Discord. null = page courante (origin + chemin), ex: SITE_URL en prod.
+        REDIRECT_URI: "https://planning.2gether-asso.fr/",
+        // IDs des comptes Discord autorisés (mode développeur Discord → clic droit sur le profil
+        // → Copier l'identifiant). Un compte non listé peut se connecter mais n'a aucun accès :
+        // son ID lui est affiché dans le menu pour qu'il puisse le transmettre.
+        ADMIN_IDS: [
+            "184008667690041345", "785223211730075709", "243371189257371649"
+        ]
+    },
+
+    // Proxy n8n qui poste l'image du Prog Builder sur le webhook Discord (même principe que
+    // TMDB_LOOKUP_URL : l'URL du webhook Discord ne doit JAMAIS apparaître dans ce dépôt public).
+    // Contrat attendu (voir GUIDE_ADMIN.md) : POST multipart (`file` PNG + `content`), en-tête
+    // `Authorization: Bearer <jeton Discord>` que n8n vérifie via GET discord.com/api/users/@me.
+    // "" = bouton "Envoyer sur Discord" masqué (téléchargement/copie de l'image toujours dispo).
+    PROG_WEBHOOK_PROXY_URL: "https://n8n.matiboux.com/webhook/prog-post",
+
+    // Prog Builder (V3.1) - voir ProgRenderer.js (rendu partagé navigateur + CI) et
+    // ProgBuilderView.js. DEFAULTS sert à la fois de réglages initiaux du Builder ET de modèle
+    // pour le post automatique hebdomadaire (scripts/post-discord-digest.js, lundi matin) :
+    // le bouton "Copier comme réglages par défaut" du Builder produit un bloc à coller ici.
+    PROG_BUILDER: {
+        // ID du rôle mentionné en tête du message Discord (optionnel, "" = pas de mention).
+        MEMBER_ROLE_ID: "",
+        DEFAULTS: {
+            background: "gradient",
+            accent: "#6366f1",
+            headline: "",
+            note: "",
+            showEmptyDays: true,
+            showBanners: true
+        }
+    },
 
     // `image` et `url` sont les valeurs par défaut utilisées pour un événement de ce
     // type quand ses Notes ne précisent pas leur propre @image / @url (ou @lien/@link

@@ -6,16 +6,9 @@ on:
   push:
     branches: ["main"]
 
-  # Lancement manuel depuis l'onglet Actions (ou via le lien "bouton" du mode Admin du site,
-  # voir index.html #btn-trigger-webhook) : la case à cocher "post_discord_digest" n'apparaît
-  # que sur un lancement manuel, jamais sur les runs automatiques ci-dessous, pour ne jamais
-  # poster sur Discord sans une action délibérée.
+  # Lancement manuel depuis l'onglet Actions (le post Discord hebdomadaire a son propre
+  # workflow, voir weekly-prog.yml).
   workflow_dispatch:
-    inputs:
-      post_discord_digest:
-        description: "Poster le programme de la semaine sur Discord (webhook)"
-        type: boolean
-        default: false
 
   schedule:
     # Régénère les pages d'aperçu Discord/Twitter (/e/*.html, voir scripts/generate-embeds.js)
@@ -55,16 +48,6 @@ jobs:
           npm install
           npm run generate:embeds
           npm run generate:ics
-      - name: Post Discord digest (manuel uniquement)
-        # Plus aucun déclenchement automatique (voir historique du fichier) : seulement un
-        # lancement manuel avec la case "post_discord_digest" cochée - jamais sur le cron horaire
-        # ni sur un push, pour ne jamais poster sur Discord sans une action délibérée.
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.post_discord_digest == 'true'
-        continue-on-error: true
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          DISCORD_MEMBER_ROLE_ID: ${{ secrets.DISCORD_MEMBER_ROLE_ID }}
-        run: npm run post:discord-digest
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Build with Jekyll
