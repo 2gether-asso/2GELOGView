@@ -5,7 +5,7 @@ export const CONFIG = {
     // (déjà constaté) d'en oublier un et de se retrouver avec un titre/badge en retard sur ce que
     // le code fait réellement depuis un moment. Les entrées PLUS ANCIENNES de l'historique restent
     // des chaînes figées (ce sont des versions passées, elles ne doivent plus bouger).
-    APP_VERSION: "V3.1",
+    APP_VERSION: "V3.3",
 
     CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSVu8Z5ZxyDpRVG3eFFLuWH_iWKZyKuLWKvW617wBfAMT6no6UVah6HSqlhM8LDKjheEc4EBfSXgooM/pub?gid=0&single=true&output=csv",
 
@@ -18,6 +18,7 @@ export const CONFIG = {
     // n8n externe (2 workflows -> Google Sheet "2GEPOLL") plutôt que par un vrai backend, pour
     // rester sur du GitHub Pages 100% statique côté app (voir PollService.js). Une panne/absence
     // de ce service ne doit jamais bloquer le reste de l'app - simplement pas de sondage affiché.
+    // ⚠️ Mode sans API uniquement (API_URL vide) : remplacé par /api/v1/polls de l'API.
     POLL_CURRENT_URL: "https://n8n.matiboux.com/webhook/poll/current",
     POLL_VOTE_URL: "https://n8n.matiboux.com/webhook/vote",
 
@@ -27,11 +28,12 @@ export const CONFIG = {
     // code source public de ce repo (voir GUIDE_METADONNEES.md § 12 et TMDBService.js).
     // Absence/panne de ce service : dégradation silencieuse, jamais bloquant (pas de lien
     // "Voir sur TMDB", pas d'affiche de repli - juste la bannière générique du type).
+    // ⚠️ Mode sans API uniquement (API_URL vide) : remplacé par /api/v1/tmdb de l'API.
     TMDB_LOOKUP_URL: "https://n8n.matiboux.com/webhook/tmdb-lookup",
 
     // URL publique du site déployé (domaine personnalisé, voir CNAME à la racine du dépôt) :
     // servi à la racine (pas de sous-chemin /2GELOGView/) contrairement à l'URL github.io brute.
-    // Utilisée par les scripts CI (generate-embeds.js, generate-ics.js, post-discord-digest.js,
+    // Utilisée par les scripts CI (generate-embeds.js, generate-ics.js, API server/,
     // hors navigateur) pour construire des URLs absolues (og:image, liens d'aperçu/abonnement).
     SITE_URL: "https://planning.2gether-asso.fr/",
 
@@ -52,40 +54,21 @@ export const CONFIG = {
     // toujours fiable, quel que soit son âge : cette limite ne s'applique qu'à l'incertain.
     LIVE_GRACE_HOURS: 6,
 
-    // Connexion organisateur via Discord (V3.1, remplace l'ancien mot de passe ?admin) - voir
-    // DiscordAuth.js et GUIDE_ADMIN.md pour la mise en place. OAuth2 "implicit grant" (scope
-    // `identify` uniquement) : aucun secret côté site, le navigateur récupère juste un jeton qui
-    // permet de lire l'identité du compte Discord, comparée à ADMIN_IDS ci-dessous.
-    // ⚠️ Site 100% statique : cette vérification côté navigateur ne fait que MASQUER l'interface
-    // admin (dont les données sont de toute façon publiques). La seule action réellement
-    // privilégiée - poster sur Discord depuis le Prog Builder - est re-vérifiée côté serveur par
-    // le proxy n8n (PROG_WEBHOOK_PROXY_URL), qui contrôle lui-même le jeton auprès de Discord.
-    DISCORD_AUTH: {
-        // ID client de l'application Discord (Discord Developer Portal → votre application →
-        // OAuth2 → Client ID). Laisser "" désactive la connexion (bouton affiché mais inactif).
-        CLIENT_ID: "1576635570954834090",
-        // URL de retour après connexion : doit figurer EXACTEMENT dans la liste "Redirects" de
-        // l'application Discord. null = page courante (origin + chemin), ex: SITE_URL en prod.
-        REDIRECT_URI: "https://planning.2gether-asso.fr/",
-        // IDs des comptes Discord autorisés (mode développeur Discord → clic droit sur le profil
-        // → Copier l'identifiant). Un compte non listé peut se connecter mais n'a aucun accès :
-        // son ID lui est affiché dans le menu pour qu'il puisse le transmettre.
-        ADMIN_IDS: [
-            "184008667690041345", "785223211730075709", "243371189257371649"
-        ]
+    // API 2GELOG (V3.2, voir server/ et DEPLOIEMENT.md) : source de vérité du planning,
+    // connexion Discord (rôles membre / rédacteur de la prog / admin), sondages, anniversaires,
+    // proxy TMDB, rappels Discord et post du programme. Les secrets (webhooks Discord, clé TMDB,
+    // secret OAuth) vivent UNIQUEMENT dans le .env du serveur, jamais dans ce dépôt.
+    // "" = ancien mode sans API (Google Sheet + n8n), gardé uniquement comme repli de transition.
+    API_URL: "https://api.2gether-asso.fr",
+    // Export CSV du planning (mêmes colonnes que l'ancien Google Sheet) : lu par les scripts CI
+    // (aperçus Discord, flux .ics) et le widget. Retombe sur le Sheet en mode sans API.
+    get PLANNING_CSV_URL() {
+        return this.API_URL ? `${this.API_URL}/api/v1/export.csv` : this.CSV_URL;
     },
 
-    // Proxy n8n qui poste l'image du Prog Builder sur le webhook Discord (même principe que
-    // TMDB_LOOKUP_URL : l'URL du webhook Discord ne doit JAMAIS apparaître dans ce dépôt public).
-    // Contrat attendu (voir GUIDE_ADMIN.md) : POST multipart (`file` PNG + `content`), en-tête
-    // `Authorization: Bearer <jeton Discord>` que n8n vérifie via GET discord.com/api/users/@me.
-    // "" = bouton "Envoyer sur Discord" masqué (téléchargement/copie de l'image toujours dispo).
-    PROG_WEBHOOK_PROXY_URL: "https://n8n.matiboux.com/webhook/prog-post",
-
-    // Prog Builder (V3.1) - voir ProgRenderer.js (rendu partagé navigateur + CI) et
-    // ProgBuilderView.js. DEFAULTS sert à la fois de réglages initiaux du Builder ET de modèle
-    // pour le post automatique hebdomadaire (scripts/post-discord-digest.js, lundi matin) :
-    // le bouton "Copier comme réglages par défaut" du Builder produit un bloc à coller ici.
+    // Prog Builder - voir ProgRenderer.js (rendu partagé navigateur + API) et ProgBuilderView.js.
+    // DEFAULTS n'est qu'un point de départ : le préréglage réellement utilisé (Builder ET post
+    // automatique du lundi) est enregistré sur l'API via "Enregistrer comme défaut".
     PROG_BUILDER: {
         // ID du rôle mentionné en tête du message Discord (optionnel, "" = pas de mention).
         MEMBER_ROLE_ID: "",

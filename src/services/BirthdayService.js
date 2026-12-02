@@ -1,4 +1,5 @@
 import { CONFIG } from '../config.js';
+import { api, isApiEnabled } from './ApiClient.js';
 
 // Mois français -> index 0-based, avec/sans accent (le tableur est saisi à la main par les
 // membres, donc on tolère les deux graphies plutôt que de silencieusement ignorer une ligne).
@@ -28,6 +29,9 @@ function parseBirthdayDate(text) {
  * @returns {Promise<Array<{name: string, day: number, month: number}>>}
  */
 export function fetchBirthdays() {
+    // Mode API (V3.2) : anniversaires saisis par les admins ou par les membres connectés,
+    // déjà filtrés (visibles uniquement) et au même format {name, day, month 0-based}.
+    if (isApiEnabled()) return api('/api/v1/birthdays', { timeout: 8000 }).catch(() => []);
     return new Promise((resolve) => {
         Papa.parse(CONFIG.BIRTHDAY_CSV_URL, {
             download: true,

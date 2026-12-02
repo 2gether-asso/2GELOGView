@@ -1,24 +1,52 @@
-// Prog Builder (V3.1) - onglet de l'Espace Admin qui compose l'image "Programme de la semaine"
-// à partir des sessions du planning et d'assets locaux (fonds, icônes de type, bannières), puis
-// l'envoie sur Discord via le proxy n8n (CONFIG.PROG_WEBHOOK_PROXY_URL) ou la télécharge/copie.
+// Prog Builder (V3.3) - onglet de l'Espace Admin (rédacteurs de la prog et admins).
 //
-// Le dessin lui-même est dans services/ProgRenderer.js, partagé avec le post automatique du lundi
-// (scripts/post-discord-digest.js) : "Copier comme réglages par défaut" produit le bloc à coller
-// dans CONFIG.PROG_BUILDER.DEFAULTS pour que le post automatique reprenne ce style.
+// Compose l'image du programme à partir des sessions du planning (période libre : semaine,
+// week-end, 2 semaines, mois, dates libres ; formats portrait / carré / story / bannière), puis la
+// poste sur Discord VIA L'API : c'est le serveur qui redessine l'image à partir de la "spec"
+// (période + options + sélection), ce qui permet de la mettre à jour plus tard (bouton ou
+// automatiquement quand le planning change), de programmer un envoi et de garder un historique.
+//
+// Le dessin est dans services/ProgRenderer.js, partagé avec l'API (server/src/services/prog.js) :
+// l'aperçu local et l'image postée sont donc identiques.
 import { CONFIG } from '../config.js';
 import {
-    PROG_BACKGROUNDS, PROG_ACCENTS, getWeekRange, bucketWeekEvents, listWeekEvents, progEventKey, renderProgImage
+    PROG_BACKGROUNDS, PROG_ACCENTS, PROG_FORMATS, PROG_RANGES, PROG_DENSITIES, PROG_DEFAULT_OPTIONS,
+    resolveRange, bucketRangeEvents, listRangeEvents, progEventKey, renderProgImage, buildProgMessage, checkProgWarnings
 } from '../services/ProgRenderer.js';
-import { getDiscordSession } from '../services/DiscordAuth.js';
+import { fetchTmdbInfo } from '../services/TMDBService.js';
+import { getActiveSeason } from '../services/SeasonalTheme.js';
+import { api, apiBlob, apiUrl, ApiError } from '../services/ApiClient.js';
 import { escapeHtml } from '../utils/Html.js';
 import { showToast } from './Toast.js';
 import { Icons } from './Icons.js';
 
-const OPTIONS_KEY = 'progBuilder:options';
-const WORKFLOW_URL = 'https://github.com/2gether-asso/2GELOGView/actions/workflows/weekly-prog.yml';
 const FONT = "'Plus Jakarta Sans', sans-serif";
+const ok = (text) => showToast(text, { icon: Icons.checkCircle('w-4 h-4 text-emerald-400 shrink-0'), duration: 3500 });
+const fail = (text, err) => showToast(`${text} : ${escapeHtml(err instanceof ApiError || err?.message ? err.message : 'erreur inattendue')}`, { icon: Icons.alertTriangle('w-4 h-4 text-rose-400 shrink-0'), duration: 5500 });
 
+// ------------------------------------------------------------------ environnement de dessin navigateur
 const imageCache = new Map();
+function loadBrowserImage(src) {
+    let url = src;
+    let cors = false;
+    const asset = /^asset:(\d+)$/.exec(src);
+    if (asset) { url = apiUrl(`/api/v1/assets/${asset[1]}`); cors = true; }
+    // Les images TMDB passent par le proxy de l'API : sans CORS, le canvas serait "taint" et
+    // l'export PNG / la copie deviendraient impossibles.
+    else if (/^https:\/\/image\.tmdb\.org\//.test(src)) { url = apiUrl(`/api/v1/img?u=${encodeURIComponent(src)}`); cors = true; }
+    if (!imageCache.has(url)) {
+        imageCache.set(url, new Promise(resolve => {
+            const img = new Image();
+            if (cors) img.crossOrigin = 'anonymous';
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = url;
+        }));
+    }
+    return imageCache.get(url);
+}
+
+const qrCache = new Map();
 const browserEnv = {
     createCanvas(w, h) {
         const c = document.createElement('canvas');
@@ -26,32 +54,17 @@ const browserEnv = {
         c.height = h;
         return c;
     },
-    loadImage(src) {
-        if (!imageCache.has(src)) {
-            imageCache.set(src, new Promise(resolve => {
-                const img = new Image();
-                img.onload = () => resolve(img);
-                img.onerror = () => resolve(null);
-                img.src = src;
-            }));
-        }
-        return imageCache.get(src);
+    loadImage: loadBrowserImage,
+    font: FONT,
+    async resolvePoster(event) {
+        const info = await fetchTmdbInfo(event).catch(() => null);
+        return info?.imageUrl || null;
     },
-    font: FONT
-};
-
-function loadStoredOptions() {
-    try {
-        return { ...CONFIG.PROG_BUILDER.DEFAULTS, ...JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}') };
-    } catch {
-        return { ...CONFIG.PROG_BUILDER.DEFAULTS };
+    qrMatrix(text) {
+        if (!qrCache.has(text)) qrCache.set(text, api(`/api/v1/qr?text=${encodeURIComponent(text)}`).catch(() => null));
+        return qrCache.get(text);
     }
-}
-
-function defaultMessage(weekNumber) {
-    const role = CONFIG.PROG_BUILDER.MEMBER_ROLE_ID ? `<@&${CONFIG.PROG_BUILDER.MEMBER_ROLE_ID}>\n` : '';
-    return `${role}📅 **Programme de la semaine ${weekNumber}** — le planning complet en temps réel sur ${CONFIG.SITE_URL.replace(/\/$/, '')}`;
-}
+};
 
 function canvasToBlob(canvas) {
     return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Export PNG impossible'))), 'image/png'));
@@ -59,53 +72,107 @@ function canvasToBlob(canvas) {
 
 function sessionLabel(e) {
     const d = new Date(e.start);
-    const day = d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' });
+    const day = d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
     const time = e.allDay || !e.heure ? 'Journée' : e.heure.replace(':', 'h');
     return `${day} · ${time}`;
 }
 
+const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+/** Rendu minimal du Markdown Discord pour la maquette d'aperçu. */
+function discordMarkdown(text, roleLabel) {
+    return escapeHtml(text)
+        .replace(/\*\*(.+?)\*\*/g, '<strong class="font-bold text-white">$1</strong>')
+        .replace(/__(.+?)__/g, '<u>$1</u>')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+        .replace(/&lt;@&amp;\d+&gt;/g, `<span class="bg-[#5865f2]/30 text-[#c9cdfb] rounded px-0.5 font-medium">@${escapeHtml(roleLabel)}</span>`)
+        .replace(/(https?:\/\/[^\s<]+)/g, '<span class="text-[#00a8fc] hover:underline break-all">$1</span>')
+        .replace(/\n/g, '<br>');
+}
+
 const btnBase = 'inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed';
-const sectionTitle = (text) => `<div class="text-2xs text-slate-500 uppercase font-bold mb-1.5">${text}</div>`;
+const btnGhost = `${btnBase} text-slate-300 bg-white/5 hover:bg-white/10`;
+const inputCls = 'w-full bg-black/40 border border-white/5 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500';
+const sectionTitle = (text, extra = '') => `<div class="flex items-center justify-between text-2xs text-slate-500 uppercase font-bold mb-1.5"><span>${text}</span>${extra}</div>`;
+const segBtn = (attr, value, label) => `<button ${attr}="${escapeHtml(value)}" class="text-xs font-bold px-2.5 py-1.5 rounded-lg transition-all">${escapeHtml(label)}</button>`;
+const STATUS_LABEL = { posted: '✅ Posté', scheduled: '⏰ Programmé', failed: '⚠️ Échec', deleted: '🗑️ Supprimé' };
 
 /**
  * @param {HTMLElement} root
  * @param {() => Array<Object>} getEvents - tous les événements du dépôt
  */
 export function mountProgBuilder(root, getEvents) {
-    let weekOffset = 0;
-    let options = loadStoredOptions();
+    let range = { kind: 'week', offset: 0, start: '', end: '' };
+    let options = { ...PROG_DEFAULT_OPTIONS };
     let excluded = new Set();
-    let message = '';
-    let messageEdited = false;
+    let featuredKey = null;
+    let overrides = {};
+    let editingKey = null;
+    let target = 'prog';
+    let presetsData = { presets: {}, defaultName: 'Par défaut', seasonMap: {}, seasons: [] };
+    let presetName = 'Par défaut';
+    let assets = { background: [], logo: [] };
+    let targets = [];
+    let posts = [];
+    let previewMode = 'image';
     let lastCanvas = null;
     let renderToken = 0;
     let renderTimer = null;
     let sending = false;
-
-    const week = () => getWeekRange(new Date(), weekOffset);
+    let message = '';
+    const thumbs = new Map();
 
     root.innerHTML = `
-        <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] gap-6">
+        <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)] gap-6">
             <div class="space-y-5" data-pb-controls>
                 <div>
-                    ${sectionTitle('Semaine')}
-                    <div class="grid grid-cols-2 gap-1 bg-black/20 p-1 rounded-xl border border-white/5" role="group" aria-label="Semaine">
-                        <button data-pb-week="0" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Cette semaine</button>
-                        <button data-pb-week="1" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Semaine prochaine</button>
+                    ${sectionTitle('Préréglage', '<span data-pb-preset-hint class="normal-case font-medium text-slate-600"></span>')}
+                    <div class="flex gap-1.5">
+                        <select data-pb-preset class="${inputCls} flex-1"></select>
+                        <button data-pb-preset-save class="${btnGhost}" title="Enregistrer les réglages actuels dans ce préréglage">Enregistrer</button>
+                        <button data-pb-preset-new class="${btnGhost}" title="Nouveau préréglage à partir des réglages actuels">+</button>
                     </div>
-                    <div data-pb-week-label class="text-xxs text-slate-500 mt-1"></div>
+                    <details class="mt-2 group">
+                        <summary class="text-3xs text-slate-500 cursor-pointer hover:text-slate-300">Préréglage par défaut, saisons, suppression…</summary>
+                        <div class="mt-2 space-y-2 bg-black/20 rounded-lg p-2.5 border border-white/5">
+                            <div class="flex gap-1.5">
+                                <button data-pb-preset-default class="${btnGhost} flex-1">Définir comme défaut</button>
+                                <button data-pb-preset-delete class="${btnBase} text-rose-300 hover:bg-rose-500/10">Supprimer</button>
+                            </div>
+                            <p class="text-3xs text-slate-500 leading-relaxed">Pendant une saison, le post automatique (et l'ouverture du Builder) utilise le préréglage associé :</p>
+                            <div data-pb-season-map class="grid grid-cols-2 gap-1.5"></div>
+                        </div>
+                    </details>
                 </div>
 
                 <div>
-                    ${sectionTitle('Fond')}
-                    <div class="grid grid-cols-4 gap-1.5">
-                        ${Object.entries(PROG_BACKGROUNDS).map(([key, bg]) => `
-                            <button data-pb-bg="${key}" title="${escapeHtml(bg.label)}" aria-label="Fond ${escapeHtml(bg.label)}" class="relative h-12 rounded-lg overflow-hidden border-2 transition-all bg-gradient-to-b from-slate-800 to-slate-950">
-                                ${bg.image ? `<img src="${escapeHtml(bg.image)}" alt="" class="absolute inset-0 w-full h-full object-cover opacity-80">` : ''}
-                                <span class="absolute bottom-0 inset-x-0 text-3xs font-bold text-white bg-black/60 truncate px-1">${escapeHtml(bg.label)}</span>
-                            </button>
-                        `).join('')}
+                    ${sectionTitle('Période')}
+                    <div class="grid grid-cols-5 gap-1 bg-black/20 p-1 rounded-xl border border-white/5" role="group" aria-label="Période">
+                        ${Object.entries(PROG_RANGES).map(([k, l]) => segBtn('data-pb-range', k, l)).join('')}
                     </div>
+                    <div data-pb-range-nav class="flex items-center gap-2 mt-2">
+                        <button data-pb-offset="-1" class="${btnGhost} !px-2" aria-label="Période précédente">${Icons.chevronLeft('w-4 h-4')}</button>
+                        <div data-pb-range-label class="flex-1 text-center text-xs text-slate-300 font-semibold"></div>
+                        <button data-pb-offset="1" class="${btnGhost} !px-2" aria-label="Période suivante">${Icons.chevronRight('w-4 h-4')}</button>
+                    </div>
+                    <div data-pb-custom class="hidden grid grid-cols-2 gap-2 mt-2">
+                        <label class="text-3xs text-slate-500">Du<input type="date" data-pb-custom-start class="${inputCls} mt-0.5"></label>
+                        <label class="text-3xs text-slate-500">Au<input type="date" data-pb-custom-end class="${inputCls} mt-0.5"></label>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <label class="block">${sectionTitle('Format')}
+                        <select data-pb-opt="format" class="${inputCls}">${Object.entries(PROG_FORMATS).map(([k, f]) => `<option value="${k}">${escapeHtml(f.label)}</option>`).join('')}</select>
+                    </label>
+                    <label class="block">${sectionTitle('Densité')}
+                        <select data-pb-opt="density" class="${inputCls}">${Object.entries(PROG_DENSITIES).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
+                    </label>
+                </div>
+
+                <div>
+                    ${sectionTitle('Fond', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="background" class="hidden"></label>`)}
+                    <div data-pb-backgrounds class="grid grid-cols-4 gap-1.5"></div>
                 </div>
 
                 <div>
@@ -119,56 +186,82 @@ export function mountProgBuilder(root, getEvents) {
                 </div>
 
                 <div class="space-y-3">
-                    <label class="block">
-                        ${sectionTitle('Accroche (optionnel)')}
-                        <input data-pb-field="headline" maxlength="60" placeholder="ex: Semaine spéciale Halloween !" class="w-full bg-black/40 border border-white/5 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500">
+                    <label class="block">${sectionTitle('Titre (optionnel)')}
+                        <input data-pb-field="title" maxlength="40" placeholder="ex: Programme spécial vacances" class="${inputCls}">
                     </label>
-                    <label class="block">
-                        ${sectionTitle("Note en bas de l'image (optionnel)")}
-                        <textarea data-pb-field="note" rows="2" maxlength="280" placeholder="ex: Le film de vendredi sera choisi par sondage !" class="w-full bg-black/40 border border-white/5 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500 resize-y"></textarea>
+                    <label class="block">${sectionTitle('Accroche (optionnel)')}
+                        <input data-pb-field="headline" maxlength="60" placeholder="ex: Semaine spéciale Halloween !" class="${inputCls}">
                     </label>
-                    <div class="flex flex-col gap-1.5">
-                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-toggle="showEmptyDays" class="accent-indigo-500"> Afficher les jours sans session</label>
-                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-toggle="showBanners" class="accent-indigo-500"> Bannières de type dans les cartes</label>
+                    <label class="block">${sectionTitle("Note en bas de l'image (optionnel)")}
+                        <textarea data-pb-field="note" rows="2" maxlength="280" placeholder="ex: Le film de vendredi sera choisi par sondage !" class="${inputCls} resize-y"></textarea>
+                    </label>
+                    <div class="grid grid-cols-1 gap-1.5">
+                        ${[
+                            ['showEmptyDays', 'Afficher les jours sans session'],
+                            ['showBanners', 'Visuels dans les cartes'],
+                            ['showCanceled', 'Afficher les sessions annulées / reportées (tampon)'],
+                            ['showQr', 'QR code vers le planning'],
+                            ['appendLinks', 'Ajouter le lien de chaque session au message'],
+                            ['autoUpdate', 'Mettre à jour le post si le planning change']
+                        ].map(([k, l]) => `<label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-toggle="${k}" class="accent-indigo-500"> ${l}</label>`).join('')}
+                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-posters class="accent-indigo-500"> Affiches TMDB pour les films / séries</label>
                     </div>
                 </div>
 
                 <div>
-                    ${sectionTitle('Sessions incluses')}
-                    <div data-pb-sessions class="space-y-1 max-h-56 overflow-y-auto custom-scroll pr-1"></div>
+                    ${sectionTitle('Logos partenaires', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="logo" class="hidden"></label>`)}
+                    <div data-pb-logos class="flex flex-wrap gap-1.5"></div>
                 </div>
 
-                <label class="block">
-                    ${sectionTitle('Message Discord')}
-                    <textarea data-pb-message rows="3" maxlength="1800" class="w-full bg-black/40 border border-white/5 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 resize-y font-mono"></textarea>
-                </label>
+                <div>
+                    ${sectionTitle('Sessions', '<span class="normal-case font-medium text-slate-600">★ à la une · ✏️ texte de l\'image</span>')}
+                    <div data-pb-sessions class="space-y-1 max-h-72 overflow-y-auto custom-scroll pr-1"></div>
+                </div>
 
-                <div class="space-y-2">
-                    <button data-pb-send class="${btnBase} w-full text-white bg-[#5865f2] hover:bg-[#4752c4] ${CONFIG.PROG_WEBHOOK_PROXY_URL ? '' : 'hidden'}">
+                <div>
+                    ${sectionTitle('Message Discord', '<button data-pb-template-reset class="normal-case font-semibold text-slate-500 hover:text-slate-300">Modèle par défaut</button>')}
+                    <textarea data-pb-template rows="3" maxlength="1800" class="${inputCls} resize-y font-mono"></textarea>
+                    <div class="flex flex-wrap gap-1 mt-1.5">
+                        ${['role', 'titre', 'semaine', 'periode', 'debut', 'fin', 'nb_sessions', 'lien', 'liste'].map(v => `<button data-pb-var="${v}" class="text-3xs font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200">{${v}}</button>`).join('')}
+                    </div>
+                </div>
+
+                <div data-pb-warnings class="space-y-1"></div>
+
+                <div class="space-y-2 bg-black/20 rounded-xl p-3 border border-white/5">
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="block text-3xs text-slate-500">Salon<select data-pb-target class="${inputCls} mt-0.5"></select></label>
+                        <label class="block text-3xs text-slate-500">Programmer (optionnel)<input type="datetime-local" data-pb-schedule class="${inputCls} mt-0.5"></label>
+                    </div>
+                    <button data-pb-send class="${btnBase} w-full text-white bg-[#5865f2] hover:bg-[#4752c4]">
                         ${Icons.messageCircle('w-4 h-4 shrink-0')}<span data-pb-send-label>Envoyer sur Discord</span>
                     </button>
-                    <div class="grid grid-cols-2 gap-2">
-                        <button data-pb-download class="${btnBase} text-slate-200 bg-white/10 hover:bg-white/15">Télécharger PNG</button>
-                        <button data-pb-copy class="${btnBase} text-slate-200 bg-white/10 hover:bg-white/15">Copier l'image</button>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-pb-download class="${btnGhost}">PNG</button>
+                        <button data-pb-copy class="${btnGhost}">Copier</button>
+                        <button data-pb-reset class="${btnGhost}" title="Revenir au préréglage sélectionné">Réinitialiser</button>
                     </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <button data-pb-reset class="${btnBase} text-slate-400 hover:text-white hover:bg-white/10">Réinitialiser</button>
-                        <button data-pb-copy-defaults class="${btnBase} text-slate-400 hover:text-white hover:bg-white/10" title="Copie un bloc à coller dans CONFIG.PROG_BUILDER.DEFAULTS (src/config.js) : le post automatique du lundi utilisera ce style.">Copier comme défaut</button>
-                    </div>
-                    <p class="text-3xs text-slate-500 leading-relaxed">
-                        Post automatique chaque lundi matin avec les réglages par défaut de <code>src/config.js</code>.
-                        <a href="${WORKFLOW_URL}" target="_blank" rel="noopener" class="text-amber-400 hover:text-amber-300 underline">Lancer le post auto (GitHub Actions)</a>
-                    </p>
+                    <p data-pb-weekly class="text-3xs text-slate-500 leading-relaxed"></p>
                 </div>
             </div>
 
-            <div class="min-w-0">
-                <div class="sticky top-0">
-                    <div class="flex items-center justify-between mb-2">
-                        ${sectionTitle('Aperçu')}
-                        <span data-pb-status class="text-3xs text-slate-500"></span>
+            <div class="min-w-0 space-y-6">
+                <div class="xl:sticky xl:top-0">
+                    <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+                        <div class="flex gap-1 bg-black/20 p-1 rounded-xl border border-white/5" role="group" aria-label="Mode d'aperçu">
+                            ${segBtn('data-pb-mode', 'image', 'Image')}${segBtn('data-pb-mode', 'pc', 'Discord PC')}${segBtn('data-pb-mode', 'mobile', 'Discord mobile')}
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button data-pb-server-preview class="text-3xs font-semibold text-slate-500 hover:text-slate-200" title="Rendu exact effectué par le serveur (celui qui sera posté)">Aperçu serveur</button>
+                            <span data-pb-status class="text-3xs text-slate-500"></span>
+                        </div>
                     </div>
                     <div data-pb-preview class="rounded-xl overflow-hidden border border-white/10 bg-black/30 min-h-[200px] flex items-start justify-center"></div>
+                </div>
+
+                <div>
+                    ${sectionTitle('Posts envoyés', '<button data-pb-posts-reload class="normal-case font-semibold text-slate-500 hover:text-slate-300">Actualiser</button>')}
+                    <div data-pb-posts class="space-y-2"></div>
                 </div>
             </div>
         </div>
@@ -177,21 +270,79 @@ export function mountProgBuilder(root, getEvents) {
     const $ = (sel) => root.querySelector(sel);
     const $$ = (sel) => [...root.querySelectorAll(sel)];
 
-    function persistOptions() {
-        localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
-    }
+    const currentRange = () => resolveRange(range, new Date());
+    const currentBuckets = () => {
+        const r = currentRange();
+        return { r, eventsByDay: bucketRangeEvents(getEvents(), r.start, r.days, { excludedKeys: [...excluded], showCanceled: options.showCanceled }) };
+    };
+    const spec = () => ({
+        range: { ...range, start: range.kind === 'custom' ? range.start : undefined, end: range.kind === 'custom' ? range.end : undefined },
+        options: { ...options },
+        excluded: [...excluded],
+        featuredKey,
+        overrides,
+        target
+    });
 
-    function syncControls() {
-        const { monday, sunday, weekNumber } = week();
-        $$('[data-pb-week]').forEach(b => {
-            const active = Number(b.dataset.pbWeek) === weekOffset;
+    function setActive(buttons, isActive) {
+        buttons.forEach(b => {
+            const active = isActive(b);
             b.classList.toggle('bg-indigo-600', active);
             b.classList.toggle('text-white', active);
             b.classList.toggle('text-slate-400', !active);
             b.setAttribute('aria-pressed', String(active));
         });
-        const fmt = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-        $('[data-pb-week-label]').textContent = `Semaine ${weekNumber} · du ${fmt(monday)} au ${fmt(sunday)}`;
+    }
+
+    function renderBackgrounds() {
+        const builtIn = Object.entries(PROG_BACKGROUNDS).map(([key, bg]) => ({ key, label: bg.label, src: bg.image }));
+        const uploaded = assets.background.map(a => ({ key: `asset:${a.id}`, label: a.name || `Fond ${a.id}`, src: apiUrl(`/api/v1/assets/${a.id}`), id: a.id }));
+        $('[data-pb-backgrounds]').innerHTML = [...builtIn, ...uploaded].map(bg => `
+            <button data-pb-bg="${escapeHtml(bg.key)}" title="${escapeHtml(bg.label)}" aria-label="Fond ${escapeHtml(bg.label)}" class="group relative h-12 rounded-lg overflow-hidden border-2 transition-all bg-gradient-to-b from-slate-800 to-slate-950">
+                ${bg.src ? `<img src="${escapeHtml(bg.src)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover opacity-80">` : ''}
+                <span class="absolute bottom-0 inset-x-0 text-3xs font-bold text-white bg-black/60 truncate px-1">${escapeHtml(bg.label)}</span>
+                ${bg.id ? `<span data-pb-asset-delete="${bg.id}" role="button" aria-label="Supprimer ce fond" class="absolute top-0 right-0 hidden group-hover:block bg-black/70 text-rose-300 text-3xs px-1 rounded-bl">✕</span>` : ''}
+            </button>`).join('');
+    }
+
+    function renderLogos() {
+        const selected = new Set(options.partnerLogos || []);
+        $('[data-pb-logos]').innerHTML = assets.logo.length === 0
+            ? '<div class="text-3xs text-slate-600 italic">Aucun logo importé.</div>'
+            : assets.logo.map(a => `
+                <label class="group relative flex items-center gap-1.5 bg-white/5 rounded-lg pl-1.5 pr-2 py-1 cursor-pointer border ${selected.has(a.id) ? 'border-indigo-400' : 'border-transparent'}">
+                    <input type="checkbox" data-pb-logo="${a.id}" ${selected.has(a.id) ? 'checked' : ''} class="accent-indigo-500">
+                    <img src="${escapeHtml(apiUrl(`/api/v1/assets/${a.id}`))}" alt="" class="h-6 w-auto max-w-[60px] object-contain">
+                    <span class="text-3xs text-slate-400 max-w-[80px] truncate">${escapeHtml(a.name || '')}</span>
+                    <span data-pb-asset-delete="${a.id}" role="button" aria-label="Supprimer ce logo" class="hidden group-hover:inline text-rose-300 text-3xs">✕</span>
+                </label>`).join('');
+    }
+
+    function renderPresetControls() {
+        const names = Object.keys(presetsData.presets);
+        $('[data-pb-preset]').innerHTML = names.map(n => `<option value="${escapeHtml(n)}" ${n === presetName ? 'selected' : ''}>${escapeHtml(n)}${n === presetsData.defaultName ? ' (défaut)' : ''}</option>`).join('');
+        $('[data-pb-preset-hint]').textContent = presetName === presetsData.defaultName ? '' : `défaut : ${presetsData.defaultName}`;
+        $('[data-pb-season-map]').innerHTML = presetsData.seasons.map(s => `
+            <label class="text-3xs text-slate-400 flex flex-col gap-0.5">${escapeHtml(s.label)}
+                <select data-pb-season="${escapeHtml(s.key)}" class="bg-black/40 border border-white/5 rounded px-1.5 py-1 text-3xs text-slate-200">
+                    <option value="">— (défaut)</option>
+                    ${names.map(n => `<option value="${escapeHtml(n)}" ${presetsData.seasonMap[s.key] === n ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}
+                </select>
+            </label>`).join('');
+    }
+
+    function syncControls() {
+        setActive($$('[data-pb-range]'), b => b.dataset.pbRange === range.kind);
+        setActive($$('[data-pb-mode]'), b => b.dataset.pbMode === previewMode);
+        const r = currentRange();
+        $('[data-pb-range-label]').textContent = `${r.title} · ${r.period}`;
+        $('[data-pb-custom]').classList.toggle('hidden', range.kind !== 'custom');
+        $('[data-pb-custom]').classList.toggle('grid', range.kind === 'custom');
+        $$('[data-pb-offset]').forEach(b => { b.disabled = range.kind === 'custom'; });
+        if (range.kind === 'custom') {
+            $('[data-pb-custom-start]').value = range.start || r.startStr;
+            $('[data-pb-custom-end]').value = range.end || r.endStr;
+        }
 
         $$('[data-pb-bg]').forEach(b => {
             const active = b.dataset.pbBg === options.background;
@@ -205,53 +356,102 @@ export function mountProgBuilder(root, getEvents) {
             b.classList.toggle('scale-110', active);
             b.classList.toggle('border-transparent', !active);
         });
-        $('[data-pb-accent-custom]').value = options.accent;
+        $('[data-pb-accent-custom]').value = options.accent || '#6366f1';
         $$('[data-pb-field]').forEach(el => { if (document.activeElement !== el) el.value = options[el.dataset.pbField] || ''; });
+        $$('[data-pb-opt]').forEach(el => { el.value = options[el.dataset.pbOpt] || el.options[0].value; });
         $$('[data-pb-toggle]').forEach(el => { el.checked = Boolean(options[el.dataset.pbToggle]); });
-
-        if (!messageEdited) message = defaultMessage(weekNumber);
-        const msgEl = $('[data-pb-message]');
-        if (document.activeElement !== msgEl) msgEl.value = message;
+        $('[data-pb-posters]').checked = options.posterSource === 'tmdb';
+        const tpl = $('[data-pb-template]');
+        if (document.activeElement !== tpl) tpl.value = options.messageTemplate || '';
+        $('[data-pb-target]').innerHTML = targets.length === 0
+            ? '<option value="">Aucun salon configuré</option>'
+            : targets.map(t => `<option value="${escapeHtml(t.key)}" ${t.key === target ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('');
+        const scheduled = Boolean($('[data-pb-schedule]').value);
+        $('[data-pb-send-label]').textContent = scheduled ? 'Programmer l’envoi' : (target === 'staff' ? 'Envoyer un test au staff' : 'Envoyer sur Discord');
     }
 
     function renderSessionList() {
-        const { monday } = week();
-        const sessions = listWeekEvents(getEvents(), monday);
+        const r = currentRange();
+        const sessions = listRangeEvents(getEvents(), r.start, r.days).filter(e => options.showCanceled || !e.isCanceled);
         $('[data-pb-sessions]').innerHTML = sessions.length === 0
-            ? `<div class="text-xs text-slate-600 italic">Aucune session cette semaine.</div>`
+            ? `<div class="text-xs text-slate-600 italic">Aucune session sur cette période.</div>`
             : sessions.map(e => {
                 const key = progEventKey(e);
+                const ov = overrides[key] || {};
+                const isFeatured = featuredKey === key;
                 return `
-                    <label class="flex items-center gap-2 bg-white/5 hover:bg-white/10 rounded-lg px-2 py-1.5 cursor-pointer transition-all">
-                        <input type="checkbox" data-pb-session="${escapeHtml(key)}" ${excluded.has(key) ? '' : 'checked'} class="accent-indigo-500 shrink-0">
-                        <span class="w-1.5 h-6 rounded-full shrink-0" style="background:${escapeHtml(e.col || '#6366f1')}"></span>
-                        <span class="min-w-0">
-                            <span class="block text-xs font-bold text-slate-200 truncate">${escapeHtml(e.title)}</span>
-                            <span class="block text-3xs text-slate-500">${escapeHtml(sessionLabel(e))} · ${escapeHtml(e.type || '')}</span>
-                        </span>
-                    </label>
-                `;
+                    <div class="bg-white/5 rounded-lg ${isFeatured ? 'ring-1 ring-amber-400/60' : ''}">
+                        <div class="flex items-center gap-2 px-2 py-1.5">
+                            <input type="checkbox" data-pb-session="${escapeHtml(key)}" ${excluded.has(key) ? '' : 'checked'} class="accent-indigo-500 shrink-0" aria-label="Inclure ${escapeHtml(e.title)}">
+                            <span class="w-1.5 h-6 rounded-full shrink-0" style="background:${escapeHtml(e.col || '#6366f1')}"></span>
+                            <span class="min-w-0 flex-1">
+                                <span class="block text-xs font-bold truncate ${e.isCanceled ? 'line-through text-slate-500' : 'text-slate-200'}">${escapeHtml(ov.title || e.title)}${ov.title ? ' <span class="text-3xs text-indigo-300">(modifié)</span>' : ''}</span>
+                                <span class="block text-3xs text-slate-500 truncate">${escapeHtml(sessionLabel(e))} · ${escapeHtml(e.type || '')}${e.isCanceled ? ' · annulé' : ''}</span>
+                            </span>
+                            <button data-pb-feature="${escapeHtml(key)}" class="shrink-0 text-sm ${isFeatured ? 'text-amber-300' : 'text-slate-600 hover:text-amber-200'}" title="Mettre à la une" aria-pressed="${isFeatured}">★</button>
+                            <button data-pb-edit="${escapeHtml(key)}" class="shrink-0 text-xs ${ov.title || ov.sub !== undefined ? 'text-indigo-300' : 'text-slate-600 hover:text-slate-300'}" title="Modifier le texte sur l'image">✏️</button>
+                        </div>
+                        ${editingKey === key ? `
+                            <div class="grid grid-cols-1 gap-1.5 px-2 pb-2">
+                                <input data-pb-ov-title="${escapeHtml(key)}" maxlength="80" value="${escapeHtml(ov.title || '')}" placeholder="Titre sur l'image (vide = ${escapeHtml(e.title)})" class="${inputCls} !py-1">
+                                <input data-pb-ov-sub="${escapeHtml(key)}" maxlength="120" value="${escapeHtml(ov.sub ?? '')}" placeholder="Sous-titre (vide = automatique)" class="${inputCls} !py-1">
+                                <button data-pb-ov-clear="${escapeHtml(key)}" class="text-3xs text-slate-500 hover:text-slate-300 text-left">Revenir au texte du planning</button>
+                            </div>` : ''}
+                    </div>`;
             }).join('');
+    }
+
+    function renderWarnings(eventsByDay) {
+        const warnings = checkProgWarnings({ eventsByDay, options, featuredKey, overrides, message });
+        if (!targets.some(t => t.key === target)) warnings.unshift({ level: 'warn', text: 'Aucun salon Discord configuré sur le serveur pour ce choix.' });
+        $('[data-pb-warnings]').innerHTML = warnings.map(w => `
+            <div class="text-3xs leading-relaxed rounded-lg px-2.5 py-1.5 border ${w.level === 'warn' ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-white/5 border-white/5 text-slate-400'}">${w.level === 'warn' ? '⚠️' : 'ℹ️'} ${escapeHtml(w.text)}</div>`).join('');
+    }
+
+    function showPreview(node) {
+        const box = $('[data-pb-preview]');
+        if (previewMode === 'image') {
+            box.className = 'rounded-xl overflow-hidden border border-white/10 bg-black/30 min-h-[200px] flex items-start justify-center';
+            box.replaceChildren(node);
+            return;
+        }
+        const mobile = previewMode === 'mobile';
+        box.className = 'rounded-xl overflow-hidden border border-white/10 bg-black/40 min-h-[200px] flex items-start justify-center p-3';
+        const wrapper = document.createElement('div');
+        wrapper.className = `bg-[#313338] rounded-lg ${mobile ? 'w-[360px] max-w-full' : 'w-full'} p-4 text-[#dbdee1] text-sm`;
+        const now = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        wrapper.innerHTML = `
+            <div class="flex gap-3">
+                <img src="./assets/img/icon.png" alt="" class="w-10 h-10 rounded-full shrink-0 bg-[#5865f2]" onerror="this.style.visibility='hidden'">
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5"><span class="font-semibold text-white">2GELOG Prog</span><span class="text-3xs bg-[#5865f2] text-white px-1 rounded font-bold">APP</span><span class="text-3xs text-[#949ba4]">Aujourd'hui à ${now}</span></div>
+                    <div class="leading-snug break-words" data-msg>${discordMarkdown(message, 'Membres')}</div>
+                    <div data-img class="mt-2 ${mobile ? 'max-w-full' : 'max-w-[520px]'} rounded-lg overflow-hidden"></div>
+                </div>
+            </div>`;
+        node.className = 'w-full h-auto block';
+        wrapper.querySelector('[data-img]').appendChild(node);
+        box.replaceChildren(wrapper);
     }
 
     async function renderPreview() {
         const token = ++renderToken;
         $('[data-pb-status]').textContent = 'Rendu…';
         try {
-            // La police du site doit être chargée AVANT de dessiner (sinon le canvas utilise la
-            // police de repli pour ce rendu-ci, sans jamais se redessiner tout seul ensuite).
+            // La police du site doit être chargée AVANT de dessiner (sinon repli sans redessin).
             if (document.fonts?.load) {
                 await Promise.all([500, 600, 700, 800].map(w => document.fonts.load(`${w} 30px 'Plus Jakarta Sans'`))).catch(() => {});
             }
-            const { monday, sunday, weekNumber } = week();
-            const eventsByDay = bucketWeekEvents(getEvents(), monday, [...excluded]);
-            const canvas = await renderProgImage(browserEnv, { monday, sunday, weekNumber, eventsByDay, options });
-            if (token !== renderToken) return; // un rendu plus récent a été demandé entre-temps
+            const { r, eventsByDay } = currentBuckets();
+            message = buildProgMessage({ template: options.messageTemplate, range: r, eventsByDay, roleId: CONFIG.PROG_BUILDER.MEMBER_ROLE_ID, appendLinks: options.appendLinks });
+            renderWarnings(eventsByDay);
+            const canvas = await renderProgImage(browserEnv, { range: r, eventsByDay, options, featuredKey, overrides });
+            if (token !== renderToken) return;
             canvas.className = 'w-full h-auto block';
             canvas.setAttribute('role', 'img');
-            canvas.setAttribute('aria-label', `Aperçu du programme de la semaine ${weekNumber}`);
-            $('[data-pb-preview]').replaceChildren(canvas);
+            canvas.setAttribute('aria-label', `Aperçu : ${r.title}`);
             lastCanvas = canvas;
+            showPreview(canvas);
             $('[data-pb-status]').textContent = `${canvas.width}×${canvas.height}px`;
         } catch (err) {
             if (token !== renderToken) return;
@@ -262,125 +462,437 @@ export function mountProgBuilder(root, getEvents) {
 
     function scheduleRender() {
         clearTimeout(renderTimer);
-        renderTimer = setTimeout(renderPreview, 120);
+        renderTimer = setTimeout(renderPreview, 150);
     }
 
     function update({ sessions = false } = {}) {
-        persistOptions();
         syncControls();
         if (sessions) renderSessionList();
         scheduleRender();
     }
 
-    async function sendToDiscord() {
-        const session = getDiscordSession();
-        if (!session) { showToast('Session Discord expirée : reconnectez-vous.'); return; }
-        if (!lastCanvas || sending) return;
-        const { weekNumber } = week();
-        if (!window.confirm(`Poster le programme de la semaine ${weekNumber} sur le Discord maintenant ?`)) return;
+    function applyPreset(name) {
+        const p = presetsData.presets[name];
+        if (!p) return;
+        presetName = name;
+        options = { ...PROG_DEFAULT_OPTIONS, ...p };
+        renderPresetControls();
+        renderLogos();
+        update({ sessions: true });
+    }
+
+    // ------------------------------------------------------------------ posts
+    async function loadThumb(post) {
+        if (!post.hasImage) return null;
+        const key = `${post.id}:${post.updatedAt}`;
+        if (!thumbs.has(key)) {
+            thumbs.set(key, apiBlob(`/api/v1/editor/prog/posts/${post.id}/image`).then(({ blob }) => URL.createObjectURL(blob)).catch(() => null));
+        }
+        return thumbs.get(key);
+    }
+
+    async function renderPosts() {
+        const box = $('[data-pb-posts]');
+        if (posts.length === 0) {
+            box.innerHTML = '<div class="text-xs text-slate-600 italic">Aucun post pour l’instant.</div>';
+            return;
+        }
+        box.innerHTML = posts.slice(0, 20).map(p => {
+            const r = p.spec?.range || {};
+            const when = p.status === 'scheduled' ? `prévu ${fmtDateTime(p.scheduledAt)}` : (p.postedAt ? `posté ${fmtDateTime(p.postedAt)}` : fmtDateTime(p.createdAt));
+            const edited = p.updatedAt && p.postedAt && new Date(p.updatedAt) - new Date(p.postedAt) > 60000 ? ` · modifié ${fmtDateTime(p.updatedAt)}` : '';
+            const live = p.status === 'posted';
+            return `
+                <div class="flex gap-3 bg-white/5 rounded-xl p-2.5 border border-white/5">
+                    <div class="w-16 h-20 shrink-0 rounded-md overflow-hidden bg-black/40"><img data-pb-thumb="${p.id}" alt="" class="w-full h-full object-cover object-top hidden"></div>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2 flex-wrap text-xs">
+                            <span class="font-bold text-slate-200">${STATUS_LABEL[p.status] || escapeHtml(p.status)}</span>
+                            <span class="text-slate-500">· ${escapeHtml(p.targetLabel)}</span>
+                        </div>
+                        <div class="text-3xs text-slate-500 mt-0.5">${escapeHtml(r.start ? `${r.start.split('-').reverse().join('/')} → ${(r.end || '').split('-').reverse().join('/')}` : PROG_RANGES[r.kind] || '')} · ${escapeHtml(when)}${escapeHtml(edited)}</div>
+                        ${p.error ? `<div class="text-3xs text-rose-300 mt-0.5 truncate" title="${escapeHtml(p.error)}">${escapeHtml(p.error)}</div>` : ''}
+                        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-3xs font-semibold">
+                            ${live ? `<button data-pb-post-refresh="${p.id}" class="text-indigo-300 hover:text-indigo-200" title="Redessiner avec le planning actuel (même réglages)">Mettre à jour</button>` : ''}
+                            ${live ? `<button data-pb-post-replace="${p.id}" class="text-indigo-300 hover:text-indigo-200" title="Remplacer l'image par l'aperçu actuel du Builder">Remplacer par l'aperçu</button>` : ''}
+                            <button data-pb-post-load="${p.id}" class="text-slate-400 hover:text-slate-200">Charger</button>
+                            ${p.status !== 'scheduled' ? `<button data-pb-post-repost="${p.id}" class="text-slate-400 hover:text-slate-200">Reposter</button>` : ''}
+                            ${live ? `<label class="flex items-center gap-1 text-slate-400 cursor-pointer"><input type="checkbox" data-pb-post-auto="${p.id}" ${p.autoUpdate ? 'checked' : ''} class="accent-indigo-500"> auto</label>` : ''}
+                            ${p.status !== 'deleted' ? `<button data-pb-post-delete="${p.id}" class="text-rose-300 hover:text-rose-200">${p.status === 'scheduled' ? 'Annuler' : 'Supprimer'}</button>` : ''}
+                        </div>
+                    </div>
+                </div>`;
+        }).join('');
+        for (const p of posts.slice(0, 20)) {
+            loadThumb(p).then(url => {
+                const img = box.querySelector(`[data-pb-thumb="${p.id}"]`);
+                if (url && img) { img.src = url; img.classList.remove('hidden'); }
+            });
+        }
+    }
+
+    async function loadPosts() {
+        try {
+            posts = await api('/api/v1/editor/prog/posts');
+            renderPosts();
+        } catch { /* rôle insuffisant ou API absente */ }
+    }
+
+    async function loadAssets() {
+        try {
+            const [background, logo] = await Promise.all([api('/api/v1/assets?kind=background'), api('/api/v1/assets?kind=logo')]);
+            assets = { background, logo };
+            renderBackgrounds();
+            renderLogos();
+            syncControls();
+        } catch { /* API absente */ }
+    }
+
+    async function send() {
+        if (sending) return;
+        const scheduledRaw = $('[data-pb-schedule]').value;
+        const scheduledAt = scheduledRaw ? new Date(scheduledRaw) : null;
+        if (scheduledAt && scheduledAt <= new Date()) { fail('Programmation impossible', new Error('la date est passée')); return; }
+        const label = targets.find(t => t.key === target)?.label || target;
+        const what = currentRange().title;
+        const question = scheduledAt
+            ? `Programmer « ${what} » dans ${label} pour le ${fmtDateTime(scheduledAt)} ?`
+            : `Poster « ${what} » maintenant dans ${label} ?`;
+        if (!window.confirm(question)) return;
 
         sending = true;
         const btn = $('[data-pb-send]');
         btn.disabled = true;
         $('[data-pb-send-label]').textContent = 'Envoi…';
         try {
-            const blob = await canvasToBlob(lastCanvas);
-            const form = new FormData();
-            form.append('file', blob, `programme-semaine-${weekNumber}.png`);
-            form.append('content', message);
-            // Jeton dans le corps (pas en en-tête Authorization) : une requête multipart sans
-            // en-tête personnalisé reste une requête CORS "simple", sans pré-vol OPTIONS à gérer
-            // côté n8n. Le proxy le vérifie auprès de Discord (voir GUIDE_ADMIN.md).
-            form.append('access_token', session.token);
-            const res = await fetch(CONFIG.PROG_WEBHOOK_PROXY_URL, { method: 'POST', body: form });
-            if (res.status === 401 || res.status === 403) throw new Error("accès refusé par le proxy (compte non autorisé ?)");
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            showToast('Programme posté sur Discord !', { icon: Icons.checkCircle('w-4 h-4 text-emerald-400 shrink-0'), duration: 3500 });
+            const post = await api('/api/v1/editor/prog/posts', { method: 'POST', json: { spec: spec(), scheduledAt: scheduledAt ? scheduledAt.toISOString() : null }, timeout: 60000 });
+            ok(post.status === 'scheduled' ? 'Envoi programmé' : `Programme posté dans ${escapeHtml(label)} !`);
+            $('[data-pb-schedule]').value = '';
+            await loadPosts();
         } catch (err) {
-            showToast(`Échec de l'envoi : ${escapeHtml(err.message)}`, { icon: Icons.alertTriangle('w-4 h-4 text-rose-400 shrink-0'), duration: 5000 });
+            fail("Échec de l'envoi", err);
         } finally {
             sending = false;
             btn.disabled = false;
-            $('[data-pb-send-label]').textContent = 'Envoyer sur Discord';
+            syncControls();
         }
     }
 
+    async function postAction(fn, success) {
+        try {
+            const res = await fn();
+            if (success) ok(typeof success === 'function' ? success(res) : success);
+            await loadPosts();
+        } catch (err) {
+            fail('Action impossible', err);
+        }
+    }
+
+    async function serverPreview() {
+        $('[data-pb-status]').textContent = 'Rendu serveur…';
+        try {
+            const { blob, headers } = await apiBlob('/api/v1/editor/prog/render', { method: 'POST', json: { spec: spec() }, timeout: 60000 });
+            const img = new Image();
+            img.src = URL.createObjectURL(blob);
+            img.alt = 'Rendu serveur';
+            const serverMsg = headers.get('X-Prog-Message');
+            if (serverMsg) message = decodeURIComponent(serverMsg);
+            await img.decode().catch(() => {});
+            showPreview(img);
+            $('[data-pb-status]').textContent = `Rendu serveur · ${img.naturalWidth}×${img.naturalHeight}px`;
+        } catch (err) {
+            $('[data-pb-status]').textContent = '';
+            fail('Aperçu serveur impossible', err);
+        }
+    }
+
+    async function uploadAsset(input) {
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) { fail('Image refusée', new Error('5 Mo maximum')); return; }
+        const form = new FormData();
+        form.append('kind', input.dataset.pbUpload);
+        form.append('name', file.name.replace(/\.[a-z]+$/i, '').slice(0, 60));
+        form.append('file', file, file.name);
+        try {
+            const asset = await api('/api/v1/editor/assets', { method: 'POST', form, timeout: 60000 });
+            if (input.dataset.pbUpload === 'background') options.background = `asset:${asset.id}`;
+            else options.partnerLogos = [...(options.partnerLogos || []), asset.id].slice(0, 6);
+            await loadAssets();
+            update();
+            ok('Image importée');
+        } catch (err) {
+            fail('Import impossible', err);
+        }
+    }
+
+    // ------------------------------------------------------------------ événements
     root.addEventListener('click', async (e) => {
-        const weekBtn = e.target.closest('[data-pb-week]');
-        if (weekBtn) {
-            weekOffset = Number(weekBtn.dataset.pbWeek);
+        const t = e.target;
+        const assetDel = t.closest('[data-pb-asset-delete]');
+        if (assetDel) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!window.confirm('Supprimer cette image pour tous les rédacteurs ?')) return;
+            const id = Number(assetDel.dataset.pbAssetDelete);
+            try {
+                await api(`/api/v1/editor/assets/${id}`, { method: 'DELETE' });
+                if (options.background === `asset:${id}`) options.background = 'gradient';
+                options.partnerLogos = (options.partnerLogos || []).filter(x => x !== id);
+                await loadAssets();
+                update();
+            } catch (err) { fail('Suppression impossible', err); }
+            return;
+        }
+        const rangeBtn = t.closest('[data-pb-range]');
+        if (rangeBtn) {
+            range = { kind: rangeBtn.dataset.pbRange, offset: 0, start: '', end: '' };
+            if (range.kind === 'custom') {
+                const r = resolveRange({ kind: 'week' });
+                range.start = r.startStr;
+                range.end = r.endStr;
+            }
             excluded = new Set();
             update({ sessions: true });
             return;
         }
-        const bgBtn = e.target.closest('[data-pb-bg]');
+        const offsetBtn = t.closest('[data-pb-offset]');
+        if (offsetBtn) {
+            range.offset = Math.max(-4, Math.min(12, range.offset + Number(offsetBtn.dataset.pbOffset)));
+            excluded = new Set();
+            update({ sessions: true });
+            return;
+        }
+        const modeBtn = t.closest('[data-pb-mode]');
+        if (modeBtn) { previewMode = modeBtn.dataset.pbMode; syncControls(); if (lastCanvas) showPreview(lastCanvas); return; }
+        const bgBtn = t.closest('[data-pb-bg]');
         if (bgBtn) { options.background = bgBtn.dataset.pbBg; update(); return; }
-        const accentBtn = e.target.closest('[data-pb-accent]');
+        const accentBtn = t.closest('[data-pb-accent]');
         if (accentBtn) { options.accent = accentBtn.dataset.pbAccent; update(); return; }
+        const varBtn = t.closest('[data-pb-var]');
+        if (varBtn) {
+            const ta = $('[data-pb-template]');
+            const pos = ta.selectionStart ?? ta.value.length;
+            ta.value = `${ta.value.slice(0, pos)}{${varBtn.dataset.pbVar}}${ta.value.slice(ta.selectionEnd ?? pos)}`;
+            options.messageTemplate = ta.value;
+            scheduleRender();
+            return;
+        }
+        if (t.closest('[data-pb-template-reset]')) { options.messageTemplate = PROG_DEFAULT_OPTIONS.messageTemplate; update(); return; }
+        const feat = t.closest('[data-pb-feature]');
+        if (feat) { featuredKey = featuredKey === feat.dataset.pbFeature ? null : feat.dataset.pbFeature; renderSessionList(); scheduleRender(); return; }
+        const edit = t.closest('[data-pb-edit]');
+        if (edit) { editingKey = editingKey === edit.dataset.pbEdit ? null : edit.dataset.pbEdit; renderSessionList(); return; }
+        const clear = t.closest('[data-pb-ov-clear]');
+        if (clear) { delete overrides[clear.dataset.pbOvClear]; editingKey = null; renderSessionList(); scheduleRender(); return; }
 
-        if (e.target.closest('[data-pb-send]')) { sendToDiscord(); return; }
-        if (e.target.closest('[data-pb-download]')) {
+        if (t.closest('[data-pb-send]')) { send(); return; }
+        if (t.closest('[data-pb-server-preview]')) { serverPreview(); return; }
+        if (t.closest('[data-pb-download]')) {
             if (!lastCanvas) return;
             const blob = await canvasToBlob(lastCanvas);
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `programme-semaine-${week().weekNumber}.png`;
+            a.download = `programme-${currentRange().startStr}.png`;
             a.click();
             setTimeout(() => URL.revokeObjectURL(a.href), 1000);
             return;
         }
-        if (e.target.closest('[data-pb-copy]')) {
+        if (t.closest('[data-pb-copy]')) {
             if (!lastCanvas) return;
             try {
-                // Promesse passée directement à ClipboardItem (Safari exige que l'écriture soit
-                // amorcée dans le geste utilisateur, avant tout await).
+                // Promesse passée directement à ClipboardItem (Safari : écriture amorcée dans le geste).
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': canvasToBlob(lastCanvas) })]);
                 showToast('Image copiée dans le presse-papiers');
             } catch {
-                showToast("Copie d'image non supportée par ce navigateur : utilisez Télécharger.");
+                showToast("Copie d'image non supportée par ce navigateur : utilisez PNG.");
             }
             return;
         }
-        if (e.target.closest('[data-pb-reset]')) {
-            options = { ...CONFIG.PROG_BUILDER.DEFAULTS };
+        if (t.closest('[data-pb-reset]')) {
             excluded = new Set();
-            messageEdited = false;
-            update({ sessions: true });
+            featuredKey = null;
+            overrides = {};
+            editingKey = null;
+            applyPreset(presetName);
             return;
         }
-        if (e.target.closest('[data-pb-copy-defaults]')) {
-            const snippet = `DEFAULTS: ${JSON.stringify(options, null, 4).replace(/"(\w+)":/g, '$1:')}`;
+        if (t.closest('[data-pb-preset-save]')) {
             try {
-                await navigator.clipboard.writeText(snippet);
-                showToast('Réglages copiés : collez-les dans CONFIG.PROG_BUILDER (src/config.js)', { duration: 4000 });
-            } catch {
-                window.prompt('Copiez ce bloc dans CONFIG.PROG_BUILDER (src/config.js) :', snippet);
-            }
+                presetsData.presets[presetName] = await api(`/api/v1/editor/prog/presets/${encodeURIComponent(presetName)}`, { method: 'PUT', json: options });
+                ok(`Préréglage « ${escapeHtml(presetName)} » enregistré`);
+            } catch (err) { fail('Enregistrement impossible', err); }
+            return;
+        }
+        if (t.closest('[data-pb-preset-new]')) {
+            const name = (window.prompt('Nom du nouveau préréglage (ex: Halloween, Vacances) :') || '').trim().slice(0, 40);
+            if (!name) return;
+            try {
+                presetsData.presets[name] = await api(`/api/v1/editor/prog/presets/${encodeURIComponent(name)}`, { method: 'PUT', json: options });
+                presetName = name;
+                renderPresetControls();
+                ok(`Préréglage « ${escapeHtml(name)} » créé`);
+            } catch (err) { fail('Création impossible', err); }
+            return;
+        }
+        if (t.closest('[data-pb-preset-default]')) {
+            try {
+                presetsData = await api('/api/v1/editor/prog/presets-config', { method: 'PUT', json: { defaultName: presetName } });
+                renderPresetControls();
+                ok(`« ${escapeHtml(presetName)} » est le préréglage par défaut (post automatique)`);
+            } catch (err) { fail('Modification impossible', err); }
+            return;
+        }
+        if (t.closest('[data-pb-preset-delete]')) {
+            if (!window.confirm(`Supprimer le préréglage « ${presetName} » ?`)) return;
+            try {
+                await api(`/api/v1/editor/prog/presets/${encodeURIComponent(presetName)}`, { method: 'DELETE' });
+                presetsData = await api('/api/v1/editor/prog/presets');
+                applyPreset(presetsData.defaultName);
+            } catch (err) { fail('Suppression impossible', err); }
+            return;
+        }
+        if (t.closest('[data-pb-posts-reload]')) { loadPosts(); return; }
+
+        const pid = (attr) => Number(t.closest(`[${attr}]`)?.getAttribute(attr));
+        if (t.closest('[data-pb-post-refresh]')) {
+            const id = pid('data-pb-post-refresh');
+            postAction(() => api(`/api/v1/editor/prog/posts/${id}/refresh`, { method: 'POST', json: {}, timeout: 60000 }), r => (r.changed ? 'Post mis à jour sur Discord' : 'Rien n’a changé : post laissé tel quel'));
+            return;
+        }
+        if (t.closest('[data-pb-post-replace]')) {
+            const id = pid('data-pb-post-replace');
+            if (!window.confirm('Remplacer l’image et le message de ce post par l’aperçu actuel ?')) return;
+            postAction(() => api(`/api/v1/editor/prog/posts/${id}/refresh`, { method: 'POST', json: { spec: spec() }, timeout: 60000 }), 'Post remplacé');
+            return;
+        }
+        if (t.closest('[data-pb-post-load]')) {
+            const p = posts.find(x => x.id === pid('data-pb-post-load'));
+            if (!p?.spec) return;
+            const s = p.spec;
+            range = { kind: s.range.start ? 'custom' : s.range.kind, offset: s.range.offset || 0, start: s.range.start || '', end: s.range.end || '' };
+            options = { ...PROG_DEFAULT_OPTIONS, ...s.options };
+            excluded = new Set(s.excluded || []);
+            featuredKey = s.featuredKey || null;
+            overrides = { ...(s.overrides || {}) };
+            target = s.target || 'prog';
+            renderLogos();
+            update({ sessions: true });
+            ok('Réglages du post chargés dans le Builder');
+            return;
+        }
+        if (t.closest('[data-pb-post-repost]')) {
+            const id = pid('data-pb-post-repost');
+            if (!window.confirm('Reposter ce programme (nouveau message, planning actuel) ?')) return;
+            postAction(() => api(`/api/v1/editor/prog/posts/${id}/repost`, { method: 'POST', json: {}, timeout: 60000 }), 'Programme reposté');
+            return;
+        }
+        if (t.closest('[data-pb-post-delete]')) {
+            const id = pid('data-pb-post-delete');
+            const p = posts.find(x => x.id === id);
+            if (!window.confirm(p?.status === 'scheduled' ? 'Annuler cet envoi programmé ?' : 'Supprimer ce message du Discord ?')) return;
+            postAction(() => api(`/api/v1/editor/prog/posts/${id}`, { method: 'DELETE' }), p?.status === 'scheduled' ? 'Envoi annulé' : 'Message supprimé du Discord');
         }
     });
 
     root.addEventListener('input', (e) => {
         const el = e.target;
-        if (el.matches('[data-pb-field]')) { options[el.dataset.pbField] = el.value; update(); return; }
+        if (el.matches('[data-pb-field]')) { options[el.dataset.pbField] = el.value; scheduleRender(); return; }
         if (el.matches('[data-pb-accent-custom]')) { options.accent = el.value; update(); return; }
-        if (el.matches('[data-pb-message]')) { message = el.value; messageEdited = true; }
-    });
-
-    root.addEventListener('change', (e) => {
-        const el = e.target;
-        if (el.matches('[data-pb-toggle]')) { options[el.dataset.pbToggle] = el.checked; update(); return; }
-        if (el.matches('[data-pb-session]')) {
-            if (el.checked) excluded.delete(el.dataset.pbSession); else excluded.add(el.dataset.pbSession);
+        if (el.matches('[data-pb-template]')) { options.messageTemplate = el.value; scheduleRender(); return; }
+        if (el.matches('[data-pb-ov-title]') || el.matches('[data-pb-ov-sub]')) {
+            const key = el.dataset.pbOvTitle || el.dataset.pbOvSub;
+            const ov = { ...(overrides[key] || {}) };
+            if (el.matches('[data-pb-ov-title]')) { if (el.value.trim()) ov.title = el.value; else delete ov.title; }
+            else if (el.value.trim()) ov.sub = el.value; else delete ov.sub;
+            if (Object.keys(ov).length) overrides[key] = ov; else delete overrides[key];
             scheduleRender();
         }
     });
 
+    root.addEventListener('change', async (e) => {
+        const el = e.target;
+        if (el.matches('[data-pb-toggle]')) {
+            options[el.dataset.pbToggle] = el.checked;
+            update({ sessions: el.dataset.pbToggle === 'showCanceled' });
+            return;
+        }
+        if (el.matches('[data-pb-posters]')) { options.posterSource = el.checked ? 'tmdb' : 'local'; update(); return; }
+        if (el.matches('[data-pb-opt]')) { options[el.dataset.pbOpt] = el.value; update(); return; }
+        if (el.matches('[data-pb-session]')) {
+            if (el.checked) excluded.delete(el.dataset.pbSession); else excluded.add(el.dataset.pbSession);
+            scheduleRender();
+            return;
+        }
+        if (el.matches('[data-pb-logo]')) {
+            const id = Number(el.dataset.pbLogo);
+            const set = new Set(options.partnerLogos || []);
+            if (el.checked) set.add(id); else set.delete(id);
+            options.partnerLogos = [...set].slice(0, 6);
+            renderLogos();
+            scheduleRender();
+            return;
+        }
+        if (el.matches('[data-pb-upload]')) { uploadAsset(el); return; }
+        if (el.matches('[data-pb-custom-start]') || el.matches('[data-pb-custom-end]')) {
+            range.start = $('[data-pb-custom-start]').value;
+            range.end = $('[data-pb-custom-end]').value;
+            if (range.end && range.start && range.end < range.start) range.end = range.start;
+            excluded = new Set();
+            update({ sessions: true });
+            return;
+        }
+        if (el.matches('[data-pb-preset]')) { applyPreset(el.value); return; }
+        if (el.matches('[data-pb-season]')) {
+            const seasonMap = { ...presetsData.seasonMap };
+            if (el.value) seasonMap[el.dataset.pbSeason] = el.value; else delete seasonMap[el.dataset.pbSeason];
+            try {
+                presetsData = await api('/api/v1/editor/prog/presets-config', { method: 'PUT', json: { seasonMap } });
+            } catch (err) { fail('Modification impossible', err); }
+            return;
+        }
+        if (el.matches('[data-pb-target]')) { target = el.value; update(); return; }
+        if (el.matches('[data-pb-schedule]')) { syncControls(); return; }
+        if (el.matches('[data-pb-post-auto]')) {
+            const id = Number(el.dataset.pbPostAuto);
+            postAction(() => api(`/api/v1/editor/prog/posts/${id}`, { method: 'PUT', json: { autoUpdate: el.checked } }), el.checked ? 'Mise à jour automatique activée' : 'Mise à jour automatique désactivée');
+        }
+    });
+
+    renderBackgrounds();
+    renderLogos();
     syncControls();
     renderSessionList();
     renderPreview();
 
+    // Préréglages (avec choix saisonnier) + salons + historique + état du post automatique.
+    api('/api/v1/editor/prog/presets').then(data => {
+        presetsData = data;
+        // Même logique que le post automatique (server: prog.resolvePreset) : saison d'après la date.
+        const seasonPreset = data.seasonMap?.[getActiveSeason(new Date())];
+        applyPreset(seasonPreset && data.presets[seasonPreset] ? seasonPreset : data.defaultName);
+    }).catch(() => {});
+    loadAssets();
+    loadPosts();
+    api('/api/v1/editor/status').then(status => {
+        targets = status.targets || [];
+        if (!targets.some(t => t.key === target)) target = targets[0]?.key || 'prog';
+        syncControls();
+        const el = $('[data-pb-weekly]');
+        if (!status.progWebhook) {
+            el.textContent = "⚠️ Webhook du programme non configuré sur le serveur : le post du lundi est désactivé.";
+            if (targets.length === 0) $('[data-pb-send]').disabled = true;
+            return;
+        }
+        const last = status.lastWeekly ? ` Dernier post automatique : ${new Date(status.lastWeekly.at).toLocaleString('fr-FR')}${status.lastWeekly.preset ? ` (${status.lastWeekly.preset})` : ''}.` : '';
+        el.textContent = status.weeklyEnabled
+            ? `Post automatique chaque lundi matin avec le préréglage par défaut (ou celui de la saison).${last}`
+            : `Post automatique désactivé sur le serveur.${last}`;
+    }).catch(() => {});
+
     return {
         /** À appeler quand le planning est rechargé (nouvelles données). */
-        refresh() { renderSessionList(); scheduleRender(); }
+        refresh() { renderSessionList(); scheduleRender(); loadPosts(); }
     };
 }

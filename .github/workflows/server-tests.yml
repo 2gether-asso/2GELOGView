@@ -1,0 +1,32 @@
+# Tests de l'API (server/) : PGlite (Postgres en mémoire) + Fastify inject, aucun service externe
+# (Discord/TMDB sont simulés). Lancé quand l'API ou les modules du site qu'elle réutilise changent.
+name: Server tests
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["server/**", "src/**", ".github/workflows/server-tests.yml"]
+  pull_request:
+    paths: ["server/**", "src/**", ".github/workflows/server-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm test

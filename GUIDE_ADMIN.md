@@ -1,71 +1,137 @@
-# Espace Admin : connexion Discord & Prog Builder
+# Guide organisateurs : compte Discord, éditeur de la prog, Espace Admin
 
-Depuis la V3.1, l'accès aux outils organisateur ne passe plus par `?admin` + mot de passe, mais
-par une **connexion Discord**. Le **Prog Builder** (onglet de l'Espace Admin) génère l'image du
-programme de la semaine et l'envoie sur Discord. Un post automatique part aussi chaque lundi matin.
+Depuis la **V3.2**, toutes les données du planning (événements, sondages, anniversaires, cache TMDB) sont sur **notre API**. Google Sheets, Grist et n8n ne servent plus.
+On ne modifie donc plus le tableur : tout se fait **sur le site**, connecté avec Discord.
 
-## 1. Application Discord (connexion)
+La **V3.3** ajoute un tableau de bord, un éditeur beaucoup plus complet (vue semaine, actions groupées, brouillons, corbeille, historique…) et un Prog Builder capable de mettre à jour un programme déjà posté.
 
-1. <https://discord.com/developers/applications> → **New Application** (ex : « 2GELOG »).
-2. **OAuth2** → copier le **Client ID** dans `CONFIG.DISCORD_AUTH.CLIENT_ID` (`src/config.js`).
-3. **OAuth2 → Redirects** → ajouter exactement `https://planning.2gether-asso.fr/`
-   (et `http://localhost:XXXX/` pour tester en local).
-4. Aucun *client secret* n'est utilisé : le site utilise le flux « implicit grant », scope `identify`.
+L'installation et la maintenance du serveur sont décrites dans [server/README.md](server/README.md).
 
-## 2. Liste des admins
+## 1. Se connecter
 
-Mode développeur Discord → clic droit sur un profil → **Copier l'identifiant**, puis ajouter l'ID
-dans `CONFIG.DISCORD_AUTH.ADMIN_IDS`. Un compte connecté mais non listé voit son propre ID dans le
-menu : il peut le transmettre pour être ajouté.
+Cliquer sur l'icône Discord en haut à droite, puis **Se connecter avec Discord**.
 
-> ⚠️ Côté site, cette liste ne fait que **masquer** l'interface (site statique, données publiques).
-> La vraie vérification se fait dans le proxy n8n (§ 3), qui doit avoir **sa propre copie** de la liste.
+| Rôle | Ce qu'il permet |
+|------|-----------------|
+| **Membre** (tout compte connecté) | Voter aux sondages (un vote par compte, modifiable).<br>Saisir ou retirer son anniversaire (menu compte → 🎂).<br>Recevoir un **ping Discord** pour les événements suivis (bouton « M'envoyer un rappel » d'un événement), même site fermé. |
+| **Rédacteur de la prog** | Tout ce que fait un membre.<br>**Espace Admin** : tableau de bord, éditeur d'événements, Prog Builder, statistiques & anomalies. |
+| **Admin** | Tout ce que fait un rédacteur.<br>Sondages, anniversaires de tous, **rôles et permissions**, réglages de la rédaction, validation des modifications, purge de la corbeille, imports, journal. |
 
-## 3. Proxy n8n « Envoyer sur Discord » (`PROG_WEBHOOK_PROXY_URL`)
+- Les admins « de départ » sont listés dans la configuration du serveur (`ADMIN_DISCORD_IDS`).
+- Les autres rôles se donnent depuis le site, dans **Espace Admin → Membres & rôles**.
+- Un membre qui veut devenir rédacteur voit son identifiant Discord dans le menu compte : il le transmet à un admin.
 
-L'URL du webhook Discord ne doit jamais apparaître dans ce dépôt public. Le bouton du Prog Builder
-envoie donc l'image à un webhook n8n (`/webhook/prog-post` par défaut), qui la transmet à Discord.
+## 2. Tableau de bord (Espace Admin → Tableau de bord)
 
-**Requête reçue** : `POST multipart/form-data`, avec les champs suivants :
+C'est l'onglet qui s'ouvre en premier. On y trouve :
 
-| champ          | contenu                                  |
-|----------------|------------------------------------------|
-| `file`         | l'image PNG (`programme-semaine-NN.png`) |
-| `content`      | le texte du message Discord              |
-| `access_token` | le jeton OAuth Discord de l'organisateur |
+- **Cette semaine** : les sessions jour par jour, y compris celles annulées ou reportées.
+- **À valider** : les modifications proposées par les rédacteurs quand la validation est activée. Un admin peut **Valider** ou **Refuser**, avec un motif.
+- **Checklists à finir** : les sessions des 7 prochains jours dont la checklist n'est pas complète, et celles sans responsable.
+- **Charge des animateurs** : nombre de sessions par animateur (`@host:`) sur 4 semaines. En orange à partir de 6.
+- **Brouillons & publications programmées**, **Discord** (derniers posts, envois programmés, échecs, synchro des événements), **Anomalies du planning**, **Activité récente**.
 
-**Le workflow n8n doit :**
+## 3. Éditeur d'événements (Espace Admin → Événements)
 
-1. Node *Webhook* : méthode POST, *Binary Data* activé, *Allowed Origins (CORS)* =
-   `https://planning.2gether-asso.fr`.
-2. *HTTP Request* `GET https://discord.com/api/v10/users/@me`, en-tête
-   `Authorization: Bearer {{ $json.body.access_token }}`.
-3. *IF* : réponse OK **et** `id` présent dans la liste des admins (copie côté n8n). Sinon, répondre
-   **403**.
-4. *HTTP Request* `POST <URL du webhook Discord>` en multipart : `payload_json` =
-   `{"content": "...", "allowed_mentions": {"parse": ["roles"]}}` et `files[0]` = le binaire reçu.
-5. *Respond to Webhook* : 200 `{ "ok": true }`.
+### Trouver et organiser
 
-Tant que ce workflow n'existe pas, le bouton renvoie une erreur. **Télécharger PNG** et **Copier
-l'image** restent toujours disponibles. Mettre `PROG_WEBHOOK_PROXY_URL: ""` masque le bouton.
+| Élément | Usage |
+|---------|-------|
+| **Liste / Semaine** | La vue **Semaine** affiche 7 colonnes. On **glisse une session sur un autre jour** pour la déplacer ; pour une série, seule cette date est déplacée. **Copier vers la semaine suivante** duplique les événements ponctuels de la semaine, en brouillon. |
+| **Filtres** | À venir, Passés, Brouillons, Mes événements (dont je suis responsable ou que j'ai modifiés), Checklist incomplète, Tous. |
+| **Sélection multiple** | Cocher plusieurs événements fait apparaître la barre d'actions : Annuler, Rétablir, Décaler de N jours, Changer le type, Ajouter un tag, Publier, Passer en brouillon, Corbeille. |
+| **Ajout rapide** | Taper par exemple « ven 21h film Dune 2h30 » ou « demain 20h30 jdr La Tour #oneshot @host:Sky », puis **Ajouter**. Le formulaire s'ouvre pré-rempli : vérifier, puis **Créer**. |
+| **Depuis un modèle** | Les modèles (« Enregistrer comme modèle » dans le formulaire) gardent le type, l'heure, la durée, les tags et les notes. |
+| **Corbeille** | Les événements supprimés y restent **30 jours** et peuvent être restaurés. Seul un admin peut les supprimer définitivement. |
 
-## 4. Post automatique du lundi (GitHub Actions)
+Des badges indiquent sur chaque ligne : brouillon / publication prévue, avancement de la checklist, responsable, et **qui est en train de modifier** l'événement (temps réel). La liste se recharge seule quand un autre rédacteur enregistre.
 
-Le workflow `.github/workflows/weekly-prog.yml` tourne chaque lundi à 07:00 UTC. On peut aussi le
-lancer à la main depuis l'onglet Actions (choix : semaine en cours ou suivante).
+### Le formulaire
 
-- Secret `DISCORD_WEBHOOK_URL` (requis) et `DISCORD_MEMBER_ROLE_ID` (optionnel), dans
-  *Settings → Secrets and variables → Actions*.
-- Le style vient de `CONFIG.PROG_BUILDER.DEFAULTS`. Pour le changer : régler le Builder, cliquer
-  **Copier comme défaut**, puis coller le bloc dans `src/config.js`.
-- Test local sans poster :
-  `DRY_RUN_OUTPUT=prog.png node scripts/post-discord-digest.js`.
+| Champ / bouton | Effet |
+|----------------|-------|
+| **Titre, type, début, fin, durée, tags, notes** | Mêmes conventions que l'ancien tableur. L'aperçu à droite montre les dates générées et les anomalies. |
+| **Responsable** | La personne qui porte la session. Elle reçoit un **ping personnel** avant le début (au moins 30 min avant), avec l'état de la checklist. |
+| **Visibilité : Brouillon** | L'événement est invisible sur le site. On peut fixer une date de **publication automatique**. |
+| **Fiche film / série** | Recherche TMDB : choisir le bon résultat ajoute `@tmdb:` (et remplit le titre et le type s'ils sont vides). Le bouton image envoie un visuel et ajoute `@image:`. |
+| **Ajouter une métadonnée** | Animé par, plateforme, lieu, tag, avec suggestions des valeurs déjà utilisées. |
+| **Checklist** | Étapes à cocher (enregistrées tout de suite). **Liste type** reprend la checklist par défaut définie par les admins. |
+| **Historique** | Toutes les versions de l'événement (qui, quand). **Restaurer** revient à une version ; la version actuelle reste dans l'historique. |
+| **Enregistrer** | Refusé si quelqu'un d'autre a modifié l'événement entre-temps : recharger avant de réessayer. |
+| **Annuler l'événement** | Marque toutes les dates « annulé » (motif facultatif). |
+| **Rétablir** | Retire le marquage annulé / reporté. |
+| **Reporter…** | Choisir la date concernée, la nouvelle date, l'heure et un motif. La date d'origine reste affichée « Reporté au … » (comptée dans les reports) et la session apparaît à la nouvelle date. Fonctionne aussi pour **une seule date d'une série**. |
+| **Annuler / Déplacer / Rétablir** (dans l'aperçu d'une série) | Agit sur **une seule date** de la série. Penser à **Enregistrer**. Les épisodes suivants sont renumérotés automatiquement. |
+| **Annoncer les changements sur Discord** | Coché par défaut. Si une date est annulée, reportée ou rétablie, un message est posté dans le salon d'annonces et **mentionne les membres qui suivent l'événement**. |
+| **Corbeille** | Met l'événement à la corbeille. Pour un événement déjà annoncé, préférer **Annuler**. |
 
-## 5. Assets
+Si la **validation des modifications** est activée, l'enregistrement d'un rédacteur part en demande : il est appliqué quand un admin le valide (Tableau de bord). Les actions groupées et la copie de semaine sont alors réservées aux admins.
 
-- Fonds : bannières de `assets/img/default/` (liste `PROG_BACKGROUNDS` dans
-  `src/services/ProgRenderer.js`). Pour ajouter un fond : déposer l'image, puis ajouter une entrée.
-- Icônes de type : `assets/img/badges/` (via `CONFIG.THEMES[type].img`).
-- Bannières dans les cartes : uniquement les images **locales** (`./assets/...`). Les affiches
-  distantes (TMDB, CDN Discord) bloqueraient l'export du canvas.
-- Police : `assets/fonts/PlusJakartaSans-*.ttf` (licence OFL), utilisée pour le rendu en CI.
+## 4. Prog Builder (Espace Admin → Prog Builder)
+
+Il compose l'image du programme à partir du planning, avec un aperçu en direct.
+
+### Composer
+
+| Réglage | Usage |
+|---------|-------|
+| **Préréglage** | Ensemble de réglages nommé (« Par défaut », « Halloween »…). **Enregistrer** met à jour le préréglage choisi, **+** en crée un. Dans le menu repliable : définir le préréglage par défaut et en associer un à chaque **saison** ; pendant la saison, il est utilisé pour le post automatique et à l'ouverture du Builder. |
+| **Période** | Semaine, week-end, 2 semaines, mois, ou dates libres. Les flèches passent à la période précédente ou suivante. |
+| **Format / densité** | Portrait (Discord), carré, story 9:16, bannière 16:9. La densité automatique adapte la taille des cartes au nombre de sessions. |
+| **Fond, couleur, titre, accroche, note** | **+ Importer** ajoute un fond pour toute l'équipe. |
+| **Options** | Jours vides, visuels, sessions annulées avec un tampon ANNULÉ / REPORTÉ, affiches TMDB, QR code vers le planning, liens de chaque session dans le message, mise à jour automatique. |
+| **Logos partenaires** | Importés une fois, cochés à la demande, affichés en bas de l'image. |
+| **Sessions** | Décocher pour exclure. **★** met une session **à la une** (carte agrandie). **✏️** change le titre ou le sous-titre **sur l'image seulement**. |
+| **Message Discord** | Modèle avec variables : `{role}`, `{titre}`, `{semaine}`, `{periode}`, `{debut}`, `{fin}`, `{nb_sessions}`, `{lien}`, `{liste}`. |
+
+Les **avertissements** (chevauchements, sessions sans heure, titres trop longs, image vide…) s'affichent avant l'envoi : ils ne bloquent rien. L'aperçu peut être affiché en **Image**, **Discord PC** ou **Discord mobile**. **Aperçu serveur** montre l'image exacte que le serveur va poster.
+
+### Envoyer
+
+- **Salon** : salon du programme, **Staff (test)** pour vérifier avant de publier, ou les salons supplémentaires configurés sur le serveur.
+- **Programmer** : choisir une date et une heure pour un envoi différé.
+- **PNG** / **Copier** : récupérer l'image sans la poster.
+
+### Posts envoyés
+
+Chaque post garde ses réglages. Pour chacun :
+
+- **Mettre à jour** : redessine l'image avec le planning actuel et **modifie le message Discord existant** (pas de nouveau message).
+- **Remplacer par l'aperçu** : remplace par les réglages actuels du Builder.
+- **auto** : le message est mis à jour tout seul quelques minutes après chaque modification du planning, tant que la période n'est pas terminée.
+- **Charger** : reprend ses réglages dans le Builder. **Reposter** : nouveau message. **Supprimer** : retire le message du Discord. Pour un envoi programmé, **Annuler**.
+
+Le **post automatique du lundi** (9h) utilise le préréglage par défaut, ou celui de la saison. Il est posté une seule fois par semaine et se met à jour automatiquement ensuite.
+
+## 5. Sondages (admins)
+
+**Espace Admin → Sondages** : créer un sondage (question + options), l'ouvrir, le clore, le supprimer.
+
+- **Un seul sondage ouvert à la fois** : en ouvrir un clôt le précédent.
+- Les résultats sont visibles par tous ; il faut être connecté pour voter.
+
+## 6. Anniversaires (admins)
+
+**Espace Admin → Anniversaires** : ajouter, modifier, masquer ou supprimer.
+
+- Un anniversaire peut être lié à un ID Discord : le membre pourra alors le modifier lui-même.
+- Les membres connectés gèrent le leur depuis le menu compte.
+
+## 7. Rappels & pings Discord
+
+- Sans compte, les rappels restent des **notifications navigateur**, qui ne fonctionnent que site ouvert.
+- **Connecté**, la liste des événements suivis est synchronisée avec le serveur. Au moment du rappel (délai choisi dans le panneau Rappels : 5, 15, 30 ou 60 min), le serveur poste un message qui **mentionne** le membre dans le salon des rappels.
+- Ce message mentionne en une fois tous les membres qui suivent l'événement.
+- Les membres qui suivent un événement sont aussi mentionnés dans l'**annonce** quand une de ses dates est annulée, reportée ou rétablie.
+
+## 8. Membres & rôles (admins)
+
+- **Réglages de la rédaction** :
+  - **Validation des modifications** (voir §3).
+  - **Checklist type** : proposée à chaque nouvel événement.
+  - **Événements Discord** : si le bot est configuré sur le serveur, chaque session des prochains jours est créée dans l'onglet « Événements » du serveur Discord et tenue à jour (synchro toutes les 10 min, ou **Synchroniser maintenant**).
+- **Rôles** : liste des comptes connus, avec un menu déroulant par rôle. On ne peut pas se rétrograder soi-même.
+- **Permissions** (sous chaque rédacteur) : limiter aux types d'événements cochés, et/ou aux seuls événements dont il ou elle est responsable. Un rédacteur limité devient automatiquement responsable de ce qu'il crée.
+- **Donner un rôle par ID Discord** : fonctionne même pour quelqu'un qui ne s'est jamais connecté.
+- **Imports depuis le Google Sheet** : à utiliser une seule fois, lors de la bascule. ⚠️ L'import du planning **remplace tout** le planning de la base.
+- **Journal** : les 100 dernières modifications (qui, quoi, quand).

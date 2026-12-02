@@ -15,10 +15,14 @@ import { renderPoll } from './ui/PollView.js';
 import { initMeetupMap, updateMeetupMap, groupEventsByCity, cityLabel, getKnownCityKeys } from './ui/MeetupMapView.js';
 import { renderAdminView } from './ui/AdminView.js';
 import { mountProgBuilder } from './ui/ProgBuilderView.js';
+import { mountEventEditor } from './ui/EventEditorView.js';
+import { mountEditorDashboard } from './ui/EditorDashboardView.js';
+import { mountPollsAdmin, mountBirthdaysAdmin, mountMembersAdmin } from './ui/AdminManageViews.js';
 import {
-    handleDiscordRedirect, startDiscordLogin, logoutDiscord, getDiscordSession, isDiscordAdmin,
-    isDiscordAuthConfigured, discordDisplayName, discordAvatarUrl
+    initAuth, getCurrentUser, hasRole, onAuthChange, refreshCurrentUser, isAuthAvailable, startDiscordLogin,
+    logoutDiscord, discordDisplayName, discordAvatarUrl, ROLE_LABELS, LOGIN_ERROR_MESSAGES
 } from './services/DiscordAuth.js';
+import { api, isApiEnabled } from './services/ApiClient.js';
 import { StatsService } from './services/StatsService.js';
 import { SearchEngine } from './services/SearchEngine.js';
 import { IcsExporter } from './services/IcsExporter.js';
@@ -1417,8 +1421,58 @@ function setupOnboardingTour() {
 // documentée nulle part avant aujourd'hui) ont dû être reconstruites depuis les diffs réels.
 const PATCH_NOTES_HISTORY = [
     {
-        version: "2026-11-29",
+        version: "2026-12-02",
         label: CONFIG.APP_VERSION,
+        sections: [
+            {
+                title: "🖼️ Prog Builder",
+                items: [
+                    "Période au choix : semaine, week-end, 2 semaines, mois ou dates libres ; formats portrait, carré, story 9:16 et bannière 16:9 ; densité automatique.",
+                    "Session « à la une », texte modifiable image par image, tampons ANNULÉ / REPORTÉ, affiches TMDB, QR code vers le planning et logos partenaires.",
+                    "Préréglages nommés (et préréglage automatique selon la saison), fonds et logos importés, message Discord avec variables ({semaine}, {liste}, {nb_sessions}…) et liens de chaque session.",
+                    "Aperçu façon Discord (PC / mobile), avertissements avant envoi, envoi test au staff, salons multiples, envois programmés.",
+                    "Historique des posts : mise à jour du message déjà posté (y compris automatiquement quand le planning change), repost ou suppression."
+                ]
+            },
+            {
+                title: "✍️ Administration de la prog",
+                items: [
+                    "Annuler ou déplacer UNE date d'une série sans toucher aux autres, avec annonce automatique sur Discord et ping des membres qui suivent l'événement.",
+                    "Vue Semaine avec glisser-déposer, sélection multiple et actions groupées, copie d'une semaine, ajout rapide en langage naturel (« ven 21h film Dune 2h30 ») et modèles d'événements.",
+                    "Brouillons et publication programmée, corbeille (30 jours), historique de chaque événement avec retour à une version précédente.",
+                    "Recherche TMDB et envoi d'image dans le formulaire, saisie assistée des animateurs / plateformes / lieux / tags.",
+                    "Responsable et checklist par événement (avec rappel personnel avant la session), nouveau Tableau de bord de la rédaction.",
+                    "Temps réel entre rédacteurs (qui modifie quoi), permissions fines par rédacteur, validation des modifications par un admin (optionnelle) et événements Discord créés automatiquement."
+                ]
+            }
+        ]
+    },
+    {
+        version: "2026-12-02",
+        label: "V3.2",
+        sections: [
+            {
+                title: "🚀 Nouveautés",
+                items: [
+                    "🗳️ Sondages : on vote désormais avec son compte Discord (un vote par membre, modifiable) - fini les votes multiples depuis plusieurs navigateurs.",
+                    "🎂 Anniversaires : une fois connecté, ajoutez (ou retirez) vous-même votre anniversaire depuis le menu compte.",
+                    "🔔 Rappels : connecté avec Discord, chaque événement suivi vous vaut aussi un ping sur le Discord au moment du rappel, même site fermé. La liste suivie est synchronisée entre vos appareils.",
+                    "✍️ Nouveau rôle \"Rédacteur de la prog\" : éditeur complet d'événements directement sur le site (créer, modifier, reporter, annuler, restaurer, dupliquer), avec aperçu en direct.",
+                    "🛡️ Espace Admin : gestion des sondages, des anniversaires et des rôles des membres, plus un journal des modifications."
+                ]
+            },
+            {
+                title: "🔧 Coulisses",
+                items: [
+                    "Le planning, les sondages, les anniversaires et le cache TMDB vivent maintenant sur notre propre API (hébergée par l'asso) au lieu de Google Sheets, Grist et n8n.",
+                    "Le post automatique du programme du lundi est fait par l'API, avec le style enregistré depuis le Prog Builder."
+                ]
+            }
+        ]
+    },
+    {
+        version: "2026-11-29",
+        label: "V3.1",
         sections: [
             {
                 title: "🚀 Nouveautés",
@@ -1992,15 +2046,29 @@ function renderRemindersList() {
 // tant qu'aucun sondage actif n'a été trouvé au chargement, pour ne jamais afficher un bouton
 // mort si le service est en panne ou qu'il n'y a simplement rien à voter en ce moment.
 let currentPoll = null;
+// Rebranchées par setupPoll (appelées aussi par la connexion et l'onglet Sondages de l'Espace Admin).
+let renderCurrentPoll = () => {};
+let reloadPoll = () => {};
 function setupPoll() {
     const overlay = document.getElementById('poll-overlay');
     const content = document.getElementById('poll-content');
     const btn = document.getElementById('btn-open-poll');
 
+    // V3.2 : un vote = un compte Discord connecté (voir PollService.js) - les visiteurs voient
+    // les résultats et une invitation à se connecter.
+    const needsLogin = () => isAuthAvailable() && !getCurrentUser();
     const renderCurrent = () => {
         if (!currentPoll) return;
-        renderPoll(content, currentPoll, getMyVote(currentPoll.id));
+        renderPoll(content, currentPoll, getMyVote(currentPoll.id, currentPoll));
+        if (needsLogin()) {
+            content.insertAdjacentHTML('afterbegin', `
+                <div class="mb-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xxs text-indigo-200">
+                    <span>Connectez-vous avec Discord pour voter (un vote par membre).</span>
+                    <button type="button" data-poll-login class="shrink-0 font-bold text-white bg-[#5865f2] hover:bg-[#4752c4] rounded-lg px-2.5 py-1 transition-all">Se connecter</button>
+                </div>`);
+        }
     };
+    renderCurrentPoll = renderCurrent;
 
     const open = () => {
         renderCurrent();
@@ -2014,9 +2082,17 @@ function setupPoll() {
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
 
     content.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-poll-login]')) {
+            startDiscordLogin();
+            return;
+        }
         const optionBtn = e.target.closest('button[data-poll-option]');
         if (!optionBtn || !currentPoll) return;
         const chosen = optionBtn.dataset.pollOption;
+        if (needsLogin()) {
+            showToast('Connectez-vous avec Discord pour voter.', { icon: Icons.alertTriangle('w-3.5 h-3.5 shrink-0 text-amber-300') });
+            return;
+        }
 
         // Mise à jour optimiste (V2.4) : le round-trip vers n8n peut prendre 1-2 secondes, assez
         // pour qu'un écran figé donne l'impression que le clic n'a rien fait et pousse à
@@ -2025,7 +2101,7 @@ function setupPoll() {
         // avec un spinner pendant que la vraie requête part en arrière-plan - remplacé par la
         // vraie réponse du serveur une fois arrivée (ou par un rollback silencieux si ça échoue,
         // voir renderCurrent() dans le else ci-dessous).
-        const previousVote = getMyVote(currentPoll.id);
+        const previousVote = getMyVote(currentPoll.id, currentPoll);
         const optimisticPoll = {
             ...currentPoll,
             options: currentPoll.options.map(o => {
@@ -2038,7 +2114,10 @@ function setupPoll() {
         renderPoll(content, optimisticPoll, chosen, { pending: true });
 
         const updated = await submitVote(currentPoll.id, chosen);
-        if (updated) {
+        if (updated?.error === 'auth') {
+            showToast('Session expirée : reconnectez-vous avec Discord pour voter.', { icon: Icons.alertTriangle('w-3.5 h-3.5 shrink-0 text-amber-300') });
+            refreshCurrentUser();
+        } else if (updated) {
             currentPoll = updated;
         } else {
             showToast('Vote non enregistré, réessayez plus tard.', { icon: Icons.xCircle('w-3.5 h-3.5 shrink-0 text-rose-300') });
@@ -2049,11 +2128,13 @@ function setupPoll() {
     // Vérifié une seule fois au chargement, pas de polling continu ensuite : un sondage reste
     // ouvert plusieurs heures/jours, pas besoin de solliciter en direct un service externe dont
     // on ne maîtrise pas l'hébergement juste pour rafraîchir la pastille "actif" du bouton.
-    fetchCurrentPoll().then(poll => {
-        if (!poll) return;
-        currentPoll = poll;
-        btn.classList.remove('hidden');
-    });
+    reloadPoll = () => fetchCurrentPoll().then(poll => {
+        currentPoll = poll || null;
+        btn.classList.toggle('hidden', !poll);
+        if (!poll && !overlay.classList.contains('hidden')) close();
+        else if (!overlay.classList.contains('hidden')) renderCurrent();
+    }).catch(() => {});
+    reloadPoll();
 }
 
 function setupRemindersOverlay() {
@@ -2066,6 +2147,7 @@ function setupRemindersOverlay() {
         updateDndUI();
         leadSelect.value = String(getReminderLeadMinutes());
         renderRemindersList();
+        updateReminderPingNote();
         overlay.classList.remove('hidden');
         overlay.classList.add('flex');
     };
@@ -2413,111 +2495,268 @@ function setupAdminToolsMenu() {
     });
 }
 
-// Espace Admin (V3.1) : accès par connexion Discord (voir DiscordAuth.js) plutôt que par
-// l'ancien mot de passe ?admin. Le menu compte (#admin-tools-menu) est toujours visible ; les
-// outils d'organisateur n'y apparaissent que si l'ID Discord connecté est dans
-// CONFIG.DISCORD_AUTH.ADMIN_IDS. ⚠️ Vérification côté navigateur = simple masquage d'interface
-// (site statique, données publiques) ; l'envoi Discord du Prog Builder est re-vérifié par n8n.
-let progBuilder = null;
+// Compte & Espace Admin (V3.2) : connexion Discord gérée par l'API (voir DiscordAuth.js), qui
+// renvoie un rôle - member (tout compte connecté : vote, anniversaire, pings de rappel), editor
+// ("Rédacteur de la prog" : éditeur d'événements + Prog Builder), admin (tout, dont les rôles).
+// L'interface ne fait que masquer/afficher : chaque action est re-vérifiée côté API.
+const adminViews = {};
+const ADMIN_TABS = [
+    { id: 'dashboard', role: 'editor', container: 'admin-dashboard-content' },
+    { id: 'stats', role: 'editor', container: 'admin-content' },
+    { id: 'events', role: 'editor', container: 'admin-events-content' },
+    { id: 'prog', role: 'editor', container: 'prog-builder-content' },
+    { id: 'polls', role: 'admin', container: 'admin-polls-content' },
+    { id: 'birthdays', role: 'admin', container: 'admin-birthdays-content' },
+    { id: 'members', role: 'admin', container: 'admin-members-content' }
+];
+const MONTH_NAMES = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
 function renderAccountUi() {
-    const session = getDiscordSession();
-    const admin = isDiscordAdmin(session);
+    const user = getCurrentUser();
+    const editor = hasRole('editor');
     const panel = document.getElementById('account-panel');
     const toggle = document.getElementById('btn-admin-tools-toggle');
     const avatar = document.getElementById('account-toggle-avatar');
     const icon = document.getElementById('account-toggle-icon');
 
-    if (session) {
-        const name = escapeHtml(discordDisplayName(session.user));
+    if (user) {
+        const name = escapeHtml(discordDisplayName(user));
+        const roleColor = user.role === 'admin' ? 'text-amber-400' : user.role === 'editor' ? 'text-emerald-400' : 'text-slate-500';
         panel.innerHTML = `
             <div class="flex items-center gap-2">
-                <img src="${escapeHtml(discordAvatarUrl(session.user))}" alt="" class="w-8 h-8 rounded-full shrink-0">
+                <img src="${escapeHtml(discordAvatarUrl(user))}" alt="" class="w-8 h-8 rounded-full shrink-0">
                 <div class="min-w-0">
                     <div class="font-bold text-slate-200 truncate">${name}</div>
-                    <div class="text-3xs ${admin ? 'text-amber-400' : 'text-slate-500'}">${admin ? 'Organisateur' : 'Aucun accès organisateur'}</div>
+                    <div class="text-3xs ${roleColor}">${escapeHtml(ROLE_LABELS[user.role] || user.role)}</div>
                 </div>
             </div>
-            ${admin ? '' : `<p class="text-3xs text-slate-500 mt-2 leading-relaxed">Pour obtenir l'accès, transmettez cet identifiant à un admin : <code class="select-all text-slate-300">${escapeHtml(session.user.id)}</code></p>`}
+            <form data-my-birthday class="mt-2 pt-2 border-t border-white/10 space-y-1.5">
+                <div class="text-3xs font-bold text-slate-400">🎂 Mon anniversaire</div>
+                <div class="flex items-center gap-1">
+                    <select name="day" aria-label="Jour" class="bg-black/40 border border-white/10 rounded-md px-1 py-1 text-3xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        <option value="">Jour</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}
+                    </select>
+                    <select name="month" aria-label="Mois" class="flex-1 min-w-0 bg-black/40 border border-white/10 rounded-md px-1 py-1 text-3xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        <option value="">Mois</option>${MONTH_NAMES.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="flex items-center gap-1">
+                    <button type="submit" class="flex-1 text-3xs font-bold text-white bg-indigo-500/80 hover:bg-indigo-500 rounded-md px-2 py-1 transition-all">Enregistrer</button>
+                    <button type="button" data-my-birthday-delete class="hidden text-3xs font-bold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-md px-2 py-1 transition-all">Retirer</button>
+                </div>
+            </form>
+            ${editor ? '' : `<p class="text-3xs text-slate-500 mt-2 leading-relaxed">Rédacteur de la prog ? Transmettez cet identifiant à un admin : <code class="select-all text-slate-300">${escapeHtml(user.id)}</code></p>`}
         `;
-        avatar.src = discordAvatarUrl(session.user);
+        loadMyBirthday(panel.querySelector('[data-my-birthday]'));
+        avatar.src = discordAvatarUrl(user);
         avatar.classList.remove('hidden');
         icon.classList.add('hidden');
-        toggle.classList.toggle('ring-2', admin);
-        toggle.classList.toggle('ring-amber-400/60', admin);
-        toggle.title = `${discordDisplayName(session.user)}${admin ? ' · Outils organisateur' : ''}`;
+        toggle.classList.toggle('ring-2', editor);
+        toggle.classList.toggle('ring-amber-400/60', editor);
+        toggle.title = `${discordDisplayName(user)} · ${ROLE_LABELS[user.role] || user.role}`;
     } else {
         panel.innerHTML = `
-            <div class="font-bold text-slate-200">Espace organisateur</div>
-            <p class="text-3xs text-slate-500 mt-1 leading-relaxed">${isDiscordAuthConfigured()
-                ? "Connectez-vous avec votre compte Discord : les organisateurs autorisés accèdent aux outils d'administration."
-                : "Connexion Discord pas encore configurée (CONFIG.DISCORD_AUTH.CLIENT_ID)."}</p>
+            <div class="font-bold text-slate-200">Mon compte</div>
+            <p class="text-3xs text-slate-500 mt-1 leading-relaxed">${isAuthAvailable()
+                ? 'Connectez-vous avec Discord pour voter aux sondages, ajouter votre anniversaire et recevoir un ping Discord pour vos rappels.'
+                : "Connexion indisponible : l'API n'est pas configurée (CONFIG.API_URL)."}</p>
         `;
         avatar.classList.add('hidden');
         icon.classList.remove('hidden');
         toggle.classList.remove('ring-2', 'ring-amber-400/60');
-        toggle.title = 'Connexion organisateur (Discord)';
+        toggle.title = 'Mon compte (connexion Discord)';
     }
 
     const items = document.getElementById('admin-tools-items');
-    items.classList.toggle('hidden', !admin);
-    items.classList.toggle('flex', admin);
+    items.classList.toggle('hidden', !editor);
+    items.classList.toggle('flex', editor);
     const login = document.getElementById('btn-discord-login');
-    login.classList.toggle('hidden', Boolean(session));
-    login.disabled = !isDiscordAuthConfigured();
-    login.classList.toggle('opacity-50', !isDiscordAuthConfigured());
-    document.getElementById('btn-discord-logout').classList.toggle('hidden', !session);
-    document.getElementById('admin-anomaly-dot').classList.toggle('hidden', !admin || dataAnomalies.length === 0);
+    login.classList.toggle('hidden', Boolean(user));
+    login.disabled = !isAuthAvailable();
+    login.classList.toggle('opacity-50', !isAuthAvailable());
+    document.getElementById('btn-discord-logout').classList.toggle('hidden', !user);
+    document.getElementById('admin-anomaly-dot').classList.toggle('hidden', !editor || dataAnomalies.length === 0);
 
-    // Session expirée/déconnexion pendant que l'Espace Admin est ouvert : on le referme.
-    if (!admin) document.getElementById('admin-overlay').classList.add('hidden');
+    // Onglets selon le rôle ; déconnexion/rétrogradation pendant que l'Espace Admin est ouvert : on le referme.
+    document.querySelectorAll('[data-admin-tab]').forEach(btn => {
+        const tab = ADMIN_TABS.find(t => t.id === btn.dataset.adminTab);
+        btn.classList.toggle('hidden', !tab || !hasRole(tab.role));
+    });
+    if (!editor) document.getElementById('admin-overlay').classList.add('hidden');
+}
+
+async function loadMyBirthday(form) {
+    if (!form) return;
+    const del = form.querySelector('[data-my-birthday-delete]');
+    try {
+        const { birthday } = await api('/api/v1/me/birthday');
+        if (birthday) {
+            form.day.value = String(birthday.day);
+            form.month.value = String(birthday.month);
+            del.classList.remove('hidden');
+        }
+    } catch { /* hors ligne : le formulaire reste vide */ }
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!form.day.value || !form.month.value) {
+            showToast('Choisissez un jour et un mois.');
+            return;
+        }
+        try {
+            await api('/api/v1/me/birthday', { method: 'PUT', json: { day: Number(form.day.value), month: Number(form.month.value) } });
+            del.classList.remove('hidden');
+            showToast('Anniversaire enregistré 🎂', { icon: Icons.checkCircle('w-4 h-4 text-emerald-400 shrink-0') });
+            refreshBirthdays();
+        } catch (err) {
+            showToast(`Enregistrement impossible : ${escapeHtml(err.message)}`, { icon: Icons.alertTriangle('w-4 h-4 text-rose-400 shrink-0'), duration: 5000 });
+        }
+    });
+    del.addEventListener('click', async () => {
+        try {
+            await api('/api/v1/me/birthday', { method: 'DELETE' });
+            form.reset();
+            del.classList.add('hidden');
+            showToast('Anniversaire retiré');
+            refreshBirthdays();
+        } catch (err) {
+            showToast(`Suppression impossible : ${escapeHtml(err.message)}`, { icon: Icons.alertTriangle('w-4 h-4 text-rose-400 shrink-0'), duration: 5000 });
+        }
+    });
+}
+
+// Rappels (V3.2) : une fois connecté, la liste des événements suivis est synchronisée avec l'API,
+// qui envoie un ping Discord (<@id>) via webhook au moment du rappel - en plus des notifications
+// navigateur, qui ne fonctionnent que si le site est ouvert.
+let reminderSyncTimer = null;
+let reminderPingsEnabled = false;
+
+function pushRemindersToApi() {
+    if (!getCurrentUser()) return;
+    clearTimeout(reminderSyncTimer);
+    reminderSyncTimer = setTimeout(async () => {
+        try {
+            const res = await api('/api/v1/me/reminders', {
+                method: 'PUT',
+                json: { titles: ReminderService.getAll().map(r => r.title), leadMinutes: getReminderLeadMinutes() }
+            });
+            reminderPingsEnabled = Boolean(res.pingsEnabled);
+        } catch { /* réessayé au prochain changement */ }
+    }, 600);
+}
+
+async function pullRemindersFromApi() {
+    try {
+        const remote = await api('/api/v1/me/reminders');
+        reminderPingsEnabled = Boolean(remote.pingsEnabled);
+        const local = ReminderService.getAll().map(r => r.title);
+        const merged = [...new Set([...local, ...(remote.titles || [])])];
+        if (merged.length !== local.length) ReminderService.replaceTitles(merged);
+        // Pas de délai local explicite : on reprend celui du compte (autre appareil).
+        if (!localStorage.getItem(NOTIF_LEAD_KEY) && remote.leadMinutes) localStorage.setItem(NOTIF_LEAD_KEY, String(remote.leadMinutes));
+        const remoteSet = new Set(remote.titles || []);
+        if (merged.length !== remoteSet.size || merged.some(t => !remoteSet.has(t)) || remote.leadMinutes !== getReminderLeadMinutes()) {
+            pushRemindersToApi();
+        }
+    } catch { /* hors ligne */ }
+    updateReminderPingNote();
+}
+
+function updateReminderPingNote() {
+    const note = document.getElementById('reminder-ping-note');
+    if (!note) return;
+    const user = getCurrentUser();
+    if (!isAuthAvailable()) {
+        note.classList.add('hidden');
+        return;
+    }
+    note.classList.remove('hidden');
+    note.innerHTML = user
+        ? (reminderPingsEnabled
+            ? `🔔 Connecté en tant que <strong class="text-slate-200">${escapeHtml(discordDisplayName(user))}</strong> : vous recevrez aussi un ping sur le Discord pour chaque événement suivi, même site fermé.`
+            : "🔕 Pings Discord pas encore activés sur le serveur : seules les notifications navigateur s'appliquent.")
+        : `💡 <button type="button" data-reminder-login class="underline text-indigo-300 hover:text-indigo-200">Connectez-vous avec Discord</button> pour recevoir un ping sur le Discord à chaque rappel, même site fermé.`;
+}
+
+function setupReminderSync() {
+    ReminderService.setSyncHandler(() => pushRemindersToApi());
+    document.getElementById('reminder-lead-select')?.addEventListener('change', () => pushRemindersToApi());
+    document.getElementById('reminder-ping-note')?.addEventListener('click', (e) => {
+        if (e.target.closest('[data-reminder-login]')) startDiscordLogin();
+    });
+}
+
+async function refreshBirthdays() {
+    try {
+        birthdaysList = await fetchBirthdays();
+        updateUIState();
+    } catch { /* l'affichage existant reste en place */ }
 }
 
 async function setupAdminMode() {
     const overlay = document.getElementById('admin-overlay');
     const content = document.getElementById('admin-content');
-    const progRoot = document.getElementById('prog-builder-content');
     const tabs = [...document.querySelectorAll('[data-admin-tab]')];
 
-    // Boutons câblés AVANT l'attente du retour Discord : le menu reste utilisable même si
-    // la lecture du profil Discord traîne.
+    // Boutons câblés AVANT l'attente de l'API : le menu reste utilisable même si elle traîne.
     document.getElementById('btn-discord-login').addEventListener('click', startDiscordLogin);
     document.getElementById('btn-discord-logout').addEventListener('click', async () => {
         await logoutDiscord();
-        renderAccountUi();
         showToast('Déconnecté');
     });
 
-    const selectTab = (tab) => {
+    const onPlanningChanged = async () => {
+        await loadData({ quiet: true });
+        adminViews.prog?.refresh();
+        adminViews.dashboard?.refresh();
+    };
+
+    const mountTab = (id, root) => {
+        switch (id) {
+            case 'dashboard': return mountEditorDashboard(root, { getAnomalies: () => dataAnomalies, openTab: (id) => selectTab(id), onPlanningChanged });
+            case 'events': return mountEventEditor(root, { onPlanningChanged });
+            case 'prog': return mountProgBuilder(root, () => repo.getAll());
+            case 'polls': return mountPollsAdmin(root, { onChanged: () => reloadPoll() });
+            case 'birthdays': return mountBirthdaysAdmin(root, { onChanged: refreshBirthdays });
+            case 'members': return mountMembersAdmin(root, {
+                onPlanningChanged,
+                onSelfChanged: () => { refreshCurrentUser(); refreshBirthdays(); }
+            });
+            default: return null;
+        }
+    };
+
+    const selectTab = (id) => {
+        const tab = ADMIN_TABS.find(t => t.id === id && hasRole(t.role)) || ADMIN_TABS[0];
         tabs.forEach(btn => {
-            const active = btn.dataset.adminTab === tab;
+            const active = btn.dataset.adminTab === tab.id;
             btn.classList.toggle('bg-amber-500/20', active);
             btn.classList.toggle('text-amber-200', active);
             btn.classList.toggle('text-slate-400', !active);
             btn.setAttribute('aria-selected', String(active));
         });
-        content.classList.toggle('hidden', tab !== 'stats');
-        progRoot.classList.toggle('hidden', tab !== 'prog');
-        if (tab === 'prog') {
-            if (!progBuilder) progBuilder = mountProgBuilder(progRoot, () => repo.getAll());
-            else progBuilder.refresh();
+        ADMIN_TABS.forEach(t => document.getElementById(t.container)?.classList.toggle('hidden', t.id !== tab.id));
+        if (tab.id === 'stats') {
+            renderAdminView(content, repo.getAll(), dataAnomalies);
+            return;
         }
+        if (adminViews[tab.id]) adminViews[tab.id].refresh();
+        else adminViews[tab.id] = mountTab(tab.id, document.getElementById(tab.container));
     };
     tabs.forEach(btn => btn.addEventListener('click', () => selectTab(btn.dataset.adminTab)));
 
-    const openAdmin = (tab = 'stats') => {
-        // Re-vérifié à chaque ouverture : la session a pu expirer depuis le chargement de la page.
-        if (!isDiscordAdmin()) {
-            renderAccountUi();
-            showToast('Accès réservé aux organisateurs connectés avec Discord.');
+    const openAdmin = async (tab = 'dashboard') => {
+        // Rôle re-lu à chaque ouverture : il a pu changer (ou la session expirer) depuis le chargement.
+        await refreshCurrentUser();
+        if (!hasRole('editor')) {
+            showToast('Accès réservé aux rédacteurs de la prog et aux admins connectés avec Discord.');
             return;
         }
-        renderAdminView(content, repo.getAll(), dataAnomalies);
         selectTab(tab);
         overlay.classList.remove('hidden');
     };
 
-    document.getElementById('btn-admin-view').addEventListener('click', () => openAdmin('stats'));
+    document.getElementById('btn-admin-view').addEventListener('click', () => openAdmin('dashboard'));
     document.getElementById('btn-prog-builder').addEventListener('click', () => openAdmin('prog'));
 
     document.getElementById('btn-close-admin').addEventListener('click', () => {
@@ -2534,18 +2773,29 @@ async function setupAdminMode() {
         openEventById(row.dataset.eventId);
     });
 
-    renderAccountUi();
-    // Retour de Discord (#access_token=...) : traité sans bloquer le reste de l'initialisation.
-    const redirect = await handleDiscordRedirect();
+    let previousUserId = null;
+    onAuthChange((user) => {
+        renderAccountUi();
+        updateReminderPingNote();
+        reloadPoll();
+        const id = user?.id || null;
+        if (id && id !== previousUserId) pullRemindersFromApi();
+        previousUserId = id;
+    });
+    setupReminderSync();
+
+    // Retour de Discord (#login=ok|error) : traité sans bloquer le reste de l'initialisation.
+    const redirect = await initAuth();
     if (redirect.status === 'ok') {
-        const session = getDiscordSession();
-        showToast(isDiscordAdmin(session)
-            ? `Connecté en tant que ${escapeHtml(discordDisplayName(session.user))} — outils organisateur disponibles`
-            : `Connecté en tant que ${escapeHtml(discordDisplayName(session.user))} — ce compte n'a pas d'accès organisateur`, { duration: 4000 });
+        const user = getCurrentUser();
+        if (user) {
+            showToast(`Connecté en tant que ${escapeHtml(discordDisplayName(user))} · ${escapeHtml(ROLE_LABELS[user.role] || user.role)}`, { icon: Icons.checkCircle('w-4 h-4 text-emerald-400 shrink-0'), duration: 4000 });
+        } else {
+            showToast("Connexion Discord réussie mais le cookie de session n'a pas été accepté par le navigateur.", { icon: Icons.alertTriangle('w-4 h-4 text-rose-400 shrink-0'), duration: 6000 });
+        }
     } else if (redirect.status === 'error') {
-        showToast(`Connexion Discord échouée : ${escapeHtml(redirect.message)}`, { icon: Icons.xCircle('w-3.5 h-3.5 shrink-0 text-rose-300'), duration: 5000 });
+        showToast(`Connexion Discord échouée : ${escapeHtml(LOGIN_ERROR_MESSAGES[redirect.reason] || redirect.reason)}`, { icon: Icons.xCircle('w-3.5 h-3.5 shrink-0 text-rose-300'), duration: 5000 });
     }
-    if (redirect.status !== 'none') renderAccountUi();
 }
 
 let currentRetrospectiveYear = null;
@@ -3609,7 +3859,7 @@ function applyLoadedRows(rawRows) {
     const anomalyBadge = document.getElementById('admin-anomaly-badge');
     anomalyBadge.textContent = dataAnomalies.length;
     anomalyBadge.classList.toggle('hidden', dataAnomalies.length === 0);
-    document.getElementById('admin-anomaly-dot')?.classList.toggle('hidden', dataAnomalies.length === 0 || !isDiscordAdmin());
+    document.getElementById('admin-anomaly-dot')?.classList.toggle('hidden', dataAnomalies.length === 0 || !hasRole('editor'));
 
     repo.clear();
     rawRows.forEach(row => {
@@ -3663,7 +3913,9 @@ async function loadData({ quiet = false } = {}) {
 
     try {
         const [rawRows, fetchedBirthdays] = await Promise.all([
-            CSVParser.fetch(CONFIG.CSV_URL),
+            // V3.2 : l'API (Postgres) est la source du planning ; le Google Sheet ne sert plus
+            // qu'en mode sans API (CONFIG.API_URL vide).
+            isApiEnabled() ? api('/api/v1/rows', { timeout: 20000 }) : CSVParser.fetch(CONFIG.CSV_URL),
             fetchBirthdays()
         ]);
         birthdaysList = fetchedBirthdays;

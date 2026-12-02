@@ -205,6 +205,25 @@ reprise 02/09/2026
 Aucune occurrence n'est générée entre ces deux dates (bornes incluses côté pause,
 exclue côté reprise).
 
+### Annuler ou déplacer une seule date d'une série (V3.3)
+
+Dans l'éditeur du site, les boutons **Annuler / Déplacer / Rétablir** de l'aperçu écrivent ces
+lignes pour vous, mais on peut aussi les saisir à la main dans `Tags` :
+
+```
+@sauf:19/01/2026 imprévu
+@déplacé:26/01/2026>28/01/2026 22:30 salle indisponible
+```
+
+- `@sauf:JJ/MM/AAAA [motif]` : cette date est **annulée** (affichée barrée avec le motif), les
+  autres dates de la série ne changent pas.
+- `@déplacé:JJ/MM/AAAA>JJ/MM/AAAA [HH:MM] [motif]` : la session part à la nouvelle date (et à la
+  nouvelle heure, sinon la même). La date d'origine reste affichée « Reporté au … » et compte
+  dans les reports des statistiques.
+- Les numéros d'épisode suivent : une date annulée ne consomme pas d'épisode.
+- ⚠️ Le motif ne doit pas contenir de mot-clé spécial (annulé, reporté, hebdo, pause, reprise…) : ils
+  s'appliqueraient à toute la série. L'éditeur les retire automatiquement.
+
 ## 7. Événement "Prévu" (sans date de début connue)
 
 Si `Date de début` est vide mais qu'une date `JJ/MM/AAAA` apparaît quelque part dans

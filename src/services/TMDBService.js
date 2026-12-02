@@ -1,5 +1,6 @@
 import { CONFIG } from '../config.js';
 import { AdminIssuesService } from './AdminIssuesService.js';
+import { apiUrl, isApiEnabled } from './ApiClient.js';
 
 /**
  * Fiches TMDB (V2.7) pour les événements Film/Série (catégorie "visionnage" - Soirée Film,
@@ -276,10 +277,14 @@ async function requestTmdbOnce(body, timeoutMs) {
     try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-        const res = await fetch(CONFIG.TMDB_LOOKUP_URL, {
+        // Mode API (V3.2) : proxy + cache partagé côté serveur (remplace n8n + Grist). Le cookie
+        // de session accompagne la requête : un rafraîchissement forcé (`force`) n'est honoré
+        // par l'API que pour un rédacteur/admin connecté.
+        const res = await fetch(isApiEnabled() ? apiUrl('/api/v1/tmdb') : CONFIG.TMDB_LOOKUP_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
+            credentials: isApiEnabled() ? 'include' : 'omit',
             signal: controller.signal
         });
         clearTimeout(timeoutId);
@@ -304,7 +309,7 @@ async function requestTmdb(body) {
 // (dégradation silencieuse, comme le reste de l'intégration TMDB).
 const sourceStats = { grist: 0, tmdb: 0, unknown: 0 };
 function trackTmdbSource(data) {
-    if (data._source === 'grist') sourceStats.grist++;
+    if (data._source === 'grist' || data._source === 'cache') sourceStats.grist++;
     else if (data._source === 'tmdb') sourceStats.tmdb++;
     else sourceStats.unknown++;
 }
@@ -350,15 +355,16 @@ export async function fetchTmdbInfo(event, { force = false } = {}) {
         return cached.found ? cached : null;
     }
 
-    return doFetchTmdbInfo(event, key);
+    return doFetchTmdbInfo(event, key, force);
 }
 const ficheRevalidating = new Set();
 
-async function doFetchTmdbInfo(event, key) {
+async function doFetchTmdbInfo(event, key, force = false) {
     const override = parseTmdbRef(event.meta?.tmdb);
     const body = override
         ? { action: 'details', mediaType: override.mediaType, id: override.id }
         : { action: 'search', title: stripSeasonSuffix(event.title) };
+    if (force) body.force = true;
 
     let data = await requestTmdb(body);
     if (!data) return null;
@@ -488,12 +494,12 @@ export async function fetchTmdbSeason(tmdbId, season, { force = false } = {}) {
         return cached.found ? cached.episodes : null;
     }
 
-    return doFetchTmdbSeason(tmdbId, season, key);
+    return doFetchTmdbSeason(tmdbId, season, key, force);
 }
 const seasonRevalidating = new Set();
 
-async function doFetchTmdbSeason(tmdbId, season, key) {
-    const data = await requestTmdb({ action: 'season', tmdbId, season });
+async function doFetchTmdbSeason(tmdbId, season, key, force = false) {
+    const data = await requestTmdb({ action: 'season', tmdbId, season, ...(force ? { force: true } : {}) });
     if (!data) return null;
 
     const entry = { ...data, fetchedAt: Date.now(), schemaVersion: TMDB_CACHE_SCHEMA_VERSION };

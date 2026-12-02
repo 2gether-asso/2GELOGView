@@ -60,6 +60,9 @@ export class DateUtils {
     static extractEpisodes(notes) {
         if (!notes) return [];
         return notes.split('\n').map(l => {
+            // Une ligne de métadonnée (@sauf:12/02/2026..., @image:...) n'est jamais un épisode,
+            // même si elle contient une date suivie d'un ":" (V3.3, exceptions d'occurrence).
+            if (l.trim().startsWith('@')) return null;
             const m = l.match(EPISODE_LINE_REGEX);
             if (!m) return null;
             const { text, durations } = this._extractInlineDurations(m[3].trim());
@@ -82,7 +85,7 @@ export class DateUtils {
      * @returns {boolean}
      */
     static isEpisodeLine(line) {
-        return EPISODE_LINE_REGEX.test(line);
+        return !line.trim().startsWith('@') && EPISODE_LINE_REGEX.test(line);
     }
 
     /**

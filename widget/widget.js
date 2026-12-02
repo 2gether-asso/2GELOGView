@@ -14,7 +14,7 @@ const count = Math.min(Math.max(parseInt(params.get('count'), 10) || 6, 1), 20);
 async function init() {
     const container = document.getElementById('widget-list');
     try {
-        const rows = await CSVParser.fetch(CONFIG.CSV_URL);
+        const rows = await CSVParser.fetch(CONFIG.PLANNING_CSV_URL);
         const now = new Date();
         const instances = [];
         rows.forEach(row => {

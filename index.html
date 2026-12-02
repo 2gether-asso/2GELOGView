@@ -14,7 +14,7 @@
          sans attendre la toute première requête réelle vers chacun pour payer ce coût. -->
     <link rel="preconnect" href="https://image.tmdb.org">
     <link rel="preconnect" href="https://docs.google.com">
-    <link rel="preconnect" href="https://n8n.matiboux.com">
+    <link rel="preconnect" href="https://api.2gether-asso.fr" crossorigin>
 
     <!-- `defer` (V2.10) : Sentry n'est qu'un traceur d'erreurs, pas un script nécessaire au rendu
          - avant, en tout premier dans <head> et SANS defer/async, il bloquait le parsing de TOUT
@@ -694,7 +694,7 @@
             </button>
             <div id="btn-go-home" role="button" tabindex="0" aria-label="Retour à l'accueil" title="Retour à l'accueil : réinitialise les filtres, la recherche et la vue" class="flex items-center cursor-pointer">
                 <h1 class="text-sm font-black tracking-wider text-slate-100 uppercase">
-                    2GELOG <span id="app-version-badge" class="hidden sm:inline text-indigo-400 font-bold text-2xs bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 normal-case tracking-normal ml-1">Planning V3.1</span>
+                    2GELOG <span id="app-version-badge" class="hidden sm:inline text-indigo-400 font-bold text-2xs bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20 normal-case tracking-normal ml-1">Planning V3.3</span>
                     <span id="seasonal-badge" class="hidden font-bold text-2xs px-2 py-0.5 rounded border normal-case tracking-normal ml-1"></span>
                 </h1>
             </div>
@@ -807,13 +807,12 @@
                 <svg id="theme-toggle-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="theme-icon theme-icon-hidden absolute w-4 h-4 shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="22"></line><line x1="2" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="22" y2="12"></line><line x1="4.6" y1="4.6" x2="6.8" y2="6.8"></line><line x1="17.2" y1="17.2" x2="19.4" y2="19.4"></line><line x1="4.6" y1="19.4" x2="6.8" y2="17.2"></line><line x1="17.2" y1="6.8" x2="19.4" y2="4.6"></line></svg>
             </button>
 
-            <!-- Compte organisateur (V3.1) : connexion Discord (voir DiscordAuth.js / setupAdminMode()
-                 dans main.js) qui remplace l'ancien mot de passe ?admin. Toujours visible (petite
-                 icône Discord) ; les outils d'organisateur (#admin-tools-items) ne sont révélés que
-                 si l'ID du compte connecté figure dans CONFIG.DISCORD_AUTH.ADMIN_IDS. Les IDs des
-                 outils existants (export Discord, kiosque, admin) sont inchangés. -->
+            <!-- Menu compte (V3.2) : connexion Discord via l'API (voir DiscordAuth.js / setupAdminMode()
+                 dans main.js). Toujours visible (petite icône Discord) ; tout membre connecté y gère
+                 son anniversaire, les outils (#admin-tools-items) ne sont révélés qu'aux rôles
+                 "Rédacteur de la prog" et "Admin" (attribués dans Espace Admin > Membres & rôles). -->
             <div id="admin-tools-menu" class="relative">
-                <button id="btn-admin-tools-toggle" title="Connexion organisateur (Discord)" aria-label="Compte organisateur" aria-haspopup="true" aria-expanded="false" class="relative flex items-center justify-center w-7 h-7 text-slate-400 hover:text-white hover:bg-[#5865f2]/30 rounded-lg border border-white/5 bg-white/5 transition-all overflow-visible">
+                <button id="btn-admin-tools-toggle" title="Mon compte (connexion Discord)" aria-label="Mon compte" aria-haspopup="true" aria-expanded="false" class="relative flex items-center justify-center w-7 h-7 text-slate-400 hover:text-white hover:bg-[#5865f2]/30 rounded-lg border border-white/5 bg-white/5 transition-all overflow-visible">
                     <span id="account-toggle-icon"><svg viewBox="0 0 24 24" fill="currentColor" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"></path></svg></span>
                     <img id="account-toggle-avatar" alt="" class="hidden w-7 h-7 rounded-lg object-cover">
                     <span id="admin-anomaly-dot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[var(--surface-0)]" aria-hidden="true"></span>
@@ -835,7 +834,7 @@
                         Mode Kiosque
                     </button>
                     <div class="h-px bg-white/10 my-0.5" aria-hidden="true"></div>
-                    <button id="btn-admin-view" aria-label="Mode Admin" class="flex items-center gap-2 text-xxs font-bold text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
+                    <button id="btn-admin-view" title="Créer, modifier, reporter ou annuler des événements ; sondages, anniversaires et rôles pour les admins" aria-label="Espace Admin" class="flex items-center gap-2 text-xxs font-bold text-amber-300 hover:text-amber-200 hover:bg-amber-500/10 px-2.5 py-2 rounded-lg transition-all w-full text-left">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3 8-7 9c-4-1-7-4-7-9V6z"></path><line x1="12" y1="9" x2="12" y2="13"></line><circle cx="12" cy="16" r="0.6" fill="currentColor" stroke="none"></circle></svg>
                         Espace Admin
                         <span id="admin-anomaly-badge" title="Anomalies détectées dans le tableur" class="hidden ml-auto shrink-0 text-3xs font-black bg-rose-500 text-white rounded-full px-1.5 py-0.5"></span>
@@ -1556,6 +1555,9 @@
                 </select>
             </div>
 
+            <!-- Pings Discord des rappels (V3.2) : contenu géré par updateReminderPingNote (main.js). -->
+            <div id="reminder-ping-note" class="hidden glass-panel rounded-xl p-3 mb-3 text-xxs text-slate-400 leading-relaxed"></div>
+
             <div class="glass-panel rounded-xl p-3 flex items-center justify-between gap-3 mb-3">
                 <div class="text-xs text-slate-300 min-w-0">
                     <div class="font-bold text-slate-200">🌅 Résumé quotidien</div>
@@ -1673,12 +1675,24 @@
                     Fermer
                 </button>
             </div>
-            <div class="flex items-center gap-1 mb-6 bg-black/20 p-1 rounded-xl border border-white/5 w-fit" role="tablist" aria-label="Sections de l'Espace Admin">
-                <button data-admin-tab="stats" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Statistiques & anomalies</button>
+            <!-- Onglets selon le rôle (V3.2, voir ADMIN_TABS dans main.js) : Événements/Prog Builder/
+                 Statistiques pour les rédacteurs de la prog, + Sondages/Anniversaires/Membres pour les admins. -->
+            <div class="flex flex-wrap items-center gap-1 mb-6 bg-black/20 p-1 rounded-xl border border-white/5 w-fit" role="tablist" aria-label="Sections de l'Espace Admin">
+                <button data-admin-tab="dashboard" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Tableau de bord</button>
+                <button data-admin-tab="events" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Événements</button>
                 <button data-admin-tab="prog" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Prog Builder</button>
+                <button data-admin-tab="stats" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Statistiques & anomalies</button>
+                <button data-admin-tab="polls" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Sondages</button>
+                <button data-admin-tab="birthdays" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Anniversaires</button>
+                <button data-admin-tab="members" role="tab" class="text-xs font-bold px-3 py-1.5 rounded-lg transition-all">Membres & rôles</button>
             </div>
-            <div id="admin-content"></div>
+            <div id="admin-dashboard-content" class="hidden"></div>
+            <div id="admin-content" class="hidden"></div>
+            <div id="admin-events-content" class="hidden"></div>
             <div id="prog-builder-content" class="hidden"></div>
+            <div id="admin-polls-content" class="hidden"></div>
+            <div id="admin-birthdays-content" class="hidden"></div>
+            <div id="admin-members-content" class="hidden"></div>
         </div>
     </div>
 

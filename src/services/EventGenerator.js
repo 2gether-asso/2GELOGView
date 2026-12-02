@@ -2,6 +2,7 @@ import { DateUtils } from '../utils/DateUtils.js';
 import { MetadataParser } from '../parsers/MetadataParser.js';
 import { CONFIG } from '../config.js';
 import { SearchEngine } from './SearchEngine.js';
+import { parseOccurrenceExceptions, formatOccurrenceDate } from './OccurrenceExceptions.js';
 
 // Repli utilisé pour estimer la fin d'un épisode quand sa ligne n'a aucune "Durée Réelle"
 // renseignée (ex: dates ajoutées avant d'avoir le chrono exact) : une fois la vraie durée
@@ -16,6 +17,98 @@ export class EventGenerator {
      * @returns {Array<Object>} Liste des instances générées
      */
     static generate(row) {
+        const instances = this._generateBase(row);
+        if (instances.length === 0) return instances;
+        return this._applyExceptions(instances, [row["Tags"], row["Notes"]].filter(Boolean).join("\n"));
+    }
+
+    /**
+     * Exceptions d'occurrence (V3.3, voir OccurrenceExceptions.js) : `@sauf:` annule une seule
+     * date d'une série, `@déplacé:` la déplace. Une date déplacée laisse une occurrence fantôme
+     * annulée ("Reporté au ...") à sa place d'origine - visible au calendrier et comptée dans les
+     * reports comme l'ancienne convention "reporté" - et l'occurrence réelle à la nouvelle date
+     * (`originalStart` = date d'origine, clé stable pour les annonces et la synchro Discord).
+     */
+    static _applyExceptions(instances, rawNotes) {
+        const { skips, moves } = parseOccurrenceExceptions(rawNotes);
+        if (skips.size === 0 && moves.size === 0) return instances;
+        const joinSub = (sub, extra) => (sub ? `${sub} · ${extra}` : extra);
+        const out = [];
+        for (const inst of instances) {
+            const day = inst.start.slice(0, 10);
+            if (inst.isCanceled || inst.isPlanned) { out.push(inst); continue; }
+            if (skips.has(day)) {
+                const reason = skips.get(day);
+                out.push(this._rebuild(inst, {
+                    isCanceled: true,
+                    exception: { kind: 'annulé', reason },
+                    sub: joinSub(inst.sub, `Annulé${reason ? ` : ${reason}` : ''}`)
+                }));
+                continue;
+            }
+            const move = moves.get(day);
+            if (move) {
+                const time = move.time || inst.heure;
+                const newStart = `${move.date}T${time || '12:00'}:00`;
+                const delta = new Date(newStart).getTime() - new Date(inst.start).getTime();
+                let end = inst.end;
+                if (end) {
+                    const shifted = new Date((end.includes('T') ? new Date(end) : new Date(`${end}T00:00:00`)).getTime() + delta);
+                    end = end.includes('T') ? DateUtils.toLocalIso(shifted) : DateUtils.toLocalDateStr(shifted);
+                }
+                out.push(this._rebuild(inst, {
+                    isCanceled: true,
+                    exception: { kind: 'reporté', to: newStart, reason: move.reason },
+                    sub: joinSub(inst.sub, `Reporté au ${formatOccurrenceDate(newStart, Boolean(time))}`)
+                }));
+                out.push(this._rebuild(inst, {
+                    start: newStart,
+                    end,
+                    heure: time,
+                    allDay: !time,
+                    isMultiDay: Boolean(end) && end.slice(0, 10) !== move.date,
+                    originalStart: inst.start,
+                    exception: { kind: 'déplacé', from: inst.start, reason: move.reason },
+                    sub: joinSub(inst.sub, `Initialement le ${formatOccurrenceDate(inst.start, Boolean(inst.heure))}`)
+                }));
+                continue;
+            }
+            out.push(inst);
+        }
+        out.sort((a, b) => a.start.localeCompare(b.start));
+
+        // Numérotation des épisodes : une date annulée ne "consomme" pas d'épisode (celui prévu
+        // ce jour-là passe à la date suivante) ; une date reportée garde le sien, porté par
+        // l'occurrence déplacée (le fantôme n'en affiche pas).
+        const parseLabel = (label) => {
+            const m = /^Épisodes? (\d+)(?:-(\d+))?$/.exec(label || '');
+            return m ? { from: Number(m[1]), to: Number(m[2] || m[1]) } : null;
+        };
+        let offset = 0;
+        return out.map(inst => {
+            const ep = parseLabel(inst.episode);
+            if (!ep) return inst;
+            if (inst.exception?.kind === 'annulé') {
+                offset += ep.to - ep.from + 1;
+                return { ...inst, episode: null };
+            }
+            if (inst.exception?.kind === 'reporté') return { ...inst, episode: null };
+            if (offset === 0) return inst;
+            const from = ep.from - offset;
+            const to = ep.to - offset;
+            return { ...inst, episode: from === to ? `Épisode ${from}` : `Épisodes ${from}-${to}` };
+        });
+    }
+
+    static _rebuild(inst, overrides) {
+        const copy = { ...inst, ...overrides };
+        if (!copy.isPlanned) copy.progressStatus = this._computeProgressStatus(copy);
+        copy.id = `${copy.start}__${copy.title}`;
+        copy.searchIndex = SearchEngine.createIndex(copy);
+        return copy;
+    }
+
+    static _generateBase(row) {
         const instances = [];
         const title = row["Nom de l'event"]?.trim();
         const startRaw = row["Date de début"];

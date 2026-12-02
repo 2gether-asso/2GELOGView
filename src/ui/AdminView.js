@@ -172,8 +172,8 @@ function mountIssuesPanel(root) {
 }
 
 /**
- * Panneau "Cache TMDB (Grist)" (V2.9) : bouton Admin pour forcer un remplissage complet du cache
- * partagé côté n8n/Grist (voir forceRewarmTmdbCache dans TMDBService.js) - sans lui, ce cache ne
+ * Panneau "Cache TMDB" (V2.9, cache serveur depuis V3.2) : bouton Admin pour forcer un remplissage complet du cache
+ * partagé côté API (voir forceRewarmTmdbCache dans TMDBService.js) - sans lui, ce cache ne
  * se peuple qu'organiquement au fil des visites (une recherche déclenchée seulement quand QUELQU'UN
  * ouvre/prefetch ce titre précis). Même schéma auto-contenu que mountIssuesPanel (son propre root +
  * draw()), mais l'état affiché ici (en cours/terminé/résultat) est purement local à cette fonction
@@ -189,7 +189,7 @@ const REWARM_SCOPES = {
     all: {
         label: 'Tout recharger',
         icon: Icons.refresh('w-3 h-3 shrink-0'),
-        confirm: "Forcer une recherche TMDB pour TOUS les titres Film/Série du planning, puis leurs saisons ? Ça peut prendre plusieurs minutes et solliciter fortement le proxy n8n/TMDB."
+        confirm: "Forcer une recherche TMDB pour TOUS les titres Film/Série du planning, puis leurs saisons ? Ça peut prendre plusieurs minutes et solliciter fortement l'API et TMDB."
     },
     fiches: {
         label: 'Fiches uniquement',
@@ -239,15 +239,15 @@ function mountTmdbCachePanel(root, events) {
         // - tant qu'il n'est pas ajouté côté n8n, tout retombe dans "inconnu", ce qui reste un
         // signal utile en soi (rappelle que ce diagnostic n'est pas encore câblé côté serveur).
         const stats = getTmdbSourceStats();
-        const statsHtml = `<div class="text-3xs text-slate-500">Depuis ce chargement de page : ${stats.grist} via Grist, ${stats.tmdb} appel(s) TMDB direct, ${stats.unknown} source inconnue${stats.unknown > 0 ? ' (le proxy n8n ne renvoie pas encore de champ `_source`)' : ''}.</div>`;
+        const statsHtml = `<div class="text-3xs text-slate-500">Depuis ce chargement de page : ${stats.grist} via le cache serveur, ${stats.tmdb} appel(s) TMDB direct, ${stats.unknown} source inconnue.</div>`;
 
         root.innerHTML = `
             <div class="glass-panel rounded-2xl p-5 space-y-2">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <h3 class="flex items-center gap-2 text-sm font-black text-white">${Icons.film('w-4 h-4 shrink-0 text-sky-400')}Cache TMDB (Grist)</h3>
+                    <h3 class="flex items-center gap-2 text-sm font-black text-white">${Icons.film('w-4 h-4 shrink-0 text-sky-400')}Cache TMDB (serveur)</h3>
                     <div class="flex items-center gap-1.5 flex-wrap">${buttonsHtml}</div>
                 </div>
-                <p class="text-xxs text-slate-500">Relance une recherche TMDB pour les titres Film/Série du planning (même déjà en cache localement) et alimente le cache partagé côté n8n/Grist. "Saisons uniquement" réutilise les fiches déjà en cache local, sans nouvel appel de recherche. Peut prendre plusieurs minutes sur un gros planning.</p>
+                <p class="text-xxs text-slate-500">Relance une recherche TMDB pour les titres Film/Série du planning (même déjà en cache localement) et alimente le cache partagé côté serveur. "Saisons uniquement" réutilise les fiches déjà en cache local, sans nouvel appel de recherche. Peut prendre plusieurs minutes sur un gros planning.</p>
                 ${statsHtml}
                 ${statusHtml}
             </div>

@@ -1,4 +1,5 @@
 import { CONFIG } from '../config.js';
+import { api, ApiError, isApiEnabled } from './ApiClient.js';
 
 const VOTER_ID_KEY = 'poll:voterId';
 const MY_VOTE_PREFIX = 'poll:myVote:';
@@ -18,7 +19,9 @@ function getVoterId() {
 /** Vote déjà enregistré localement pour ce sondage (pour mettre en avant l'option choisie au
  * ré-affichage) - purement indicatif côté client, la vraie source de vérité reste le Sheet
  * Votes (voir workflow n8n, qui dédoublonne lui-même par ID Votant). */
-export function getMyVote(pollId) {
+export function getMyVote(pollId, poll = null) {
+    // Mode API (V3.2) : le vote est rattaché au compte Discord, l'API renvoie `myVote`.
+    if (isApiEnabled()) return poll?.myVote ?? null;
     return localStorage.getItem(MY_VOTE_PREFIX + pollId);
 }
 
@@ -32,6 +35,14 @@ export function getMyVote(pollId) {
  * @returns {Promise<{id: string, question: string, options: Array<{label: string, count: number}>, total: number}|null>}
  */
 export async function fetchCurrentPoll() {
+    if (isApiEnabled()) {
+        try {
+            const data = await api('/api/v1/polls/current', { timeout: 6000 });
+            return data && data.id && Array.isArray(data.options) ? data : null;
+        } catch {
+            return null;
+        }
+    }
     try {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 6000);
@@ -55,6 +66,15 @@ export async function fetchCurrentPoll() {
  * @param {string} option
  */
 export async function submitVote(pollId, option) {
+    if (isApiEnabled()) {
+        // Vote réservé aux membres connectés avec Discord (un vote par compte, modifiable).
+        try {
+            return await api(`/api/v1/polls/${encodeURIComponent(pollId)}/vote`, { method: 'POST', json: { option } });
+        } catch (err) {
+            if (err instanceof ApiError && err.status === 401) return { error: 'auth' };
+            return null;
+        }
+    }
     try {
         const res = await fetch(CONFIG.POLL_VOTE_URL, {
             method: 'POST',

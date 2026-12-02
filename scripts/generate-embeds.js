@@ -73,7 +73,7 @@ function renderEmbedPage(instance, targetUrl) {
 }
 
 async function main() {
-    const res = await fetch(CONFIG.CSV_URL);
+    const res = await fetch(CONFIG.PLANNING_CSV_URL);
     if (!res.ok) throw new Error(`Échec du téléchargement du CSV : HTTP ${res.status}`);
     const csvText = await res.text();
     const { data: rows } = Papa.parse(csvText, { header: true, skipEmptyLines: true });

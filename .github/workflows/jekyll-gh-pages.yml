@@ -6,13 +6,13 @@ on:
   push:
     branches: ["main"]
 
-  # Lancement manuel depuis l'onglet Actions (le post Discord hebdomadaire a son propre
-  # workflow, voir weekly-prog.yml).
+  # Lancement manuel depuis l'onglet Actions (le post Discord hebdomadaire est fait par
+  # l'API, voir server/src/jobs.js).
   workflow_dispatch:
 
   schedule:
     # Régénère les pages d'aperçu Discord/Twitter (/e/*.html, voir scripts/generate-embeds.js)
-    # et le flux .ics abonnable toutes les heures : le tableur Google Sheet change en continu
+    # et le flux .ics abonnable toutes les heures : le planning change en continu sur l'API
     # sans passer par un push git.
     - cron: "0 * * * *"
 

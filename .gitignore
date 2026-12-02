@@ -2,3 +2,9 @@ node_modules/
 package-lock.json
 /e/
 /ics/
+
+# API (server/)
+server/node_modules
+server/.env
+server/backups
+!server/package-lock.json

@@ -59,7 +59,7 @@ export class DiscordExporter {
 
     /**
      * Variante "liens" du programme de la semaine, pensée pour le webhook automatique (voir
-     * scripts/post-discord-digest.js, qui l'entoure de son propre en-tête personnalisé) : au
+     * l'ancien scripts/post-discord-digest.js, remplacé en V3.2 par le post image de l'API) : au
      * lieu de détailler chaque session en texte, un lien nu vers sa page d'aperçu (voir
      * scripts/generate-embeds.js, même hash `embedFileName` des deux côtés) — collé seul sur sa
      * ligne (jamais en lien markdown `[texte](url)`, qui supprimerait l'unfurl), Discord le
