@@ -1,7 +1,7 @@
 # API 2GELOG : runbook
 
 API Node 20 (Fastify) + PostgreSQL, déployée avec Docker Compose sur le serveur de l'asso.
-Le site reste sur GitHub Pages (`planning.2gether-asso.fr`) et appelle l'API (`api.2gether-asso.fr`).
+Le site reste sur GitHub Pages (`planning.2gether-asso.fr`) et appelle l'API (`planning-api.2gether-asso.fr`).
 
 | Service  | Rôle |
 |----------|------|
@@ -21,11 +21,11 @@ Les secrets (secret OAuth Discord, webhooks, clé TMDB, mots de passe) ne vivent
 
 ### Prérequis
 
-1. **DNS** : un enregistrement `A` (et `AAAA` si IPv6) `api.2gether-asso.fr` vers l'IP publique du serveur.
+1. **DNS** : un enregistrement `A` (et `AAAA` si IPv6) `planning-api.2gether-asso.fr` vers l'IP publique du serveur.
 2. **Box / pare-feu** : ports **80** et **443** redirigés vers le serveur. Le port 80 sert au certificat Let's Encrypt.
 3. **Docker** + plugin Compose installés sur le serveur.
 4. **Discord Developer Portal**, application `1576635570954834090` :
-   - OAuth2 → Redirects : ajouter `https://api.2gether-asso.fr/auth/callback`.
+   - OAuth2 → Redirects : ajouter `https://planning-api.2gether-asso.fr/auth/callback`.
    - OAuth2 → Client Secret : le copier (il va dans `.env`).
    - Les anciennes redirections vers le site (flux implicite V3.1) peuvent être retirées.
 5. **Webhooks Discord** (Paramètres du salon → Intégrations → Webhooks) :
@@ -56,7 +56,7 @@ Le reste a des valeurs par défaut adaptées.
 ```bash
 docker compose up -d --build
 docker compose logs -f api
-curl https://api.2gether-asso.fr/healthz
+curl https://planning-api.2gether-asso.fr/healthz
 ```
 
 `docker compose logs -f api` doit afficher `Server listening`. Le `curl` doit renvoyer `{"ok":true,...}`.

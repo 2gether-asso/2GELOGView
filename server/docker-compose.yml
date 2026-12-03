@@ -1,6 +1,8 @@
 # Déploiement de l'API 2GELOG sur le serveur de l'asso. Voir server/README.md.
 #   cd server && cp .env.example .env   (puis remplir .env)
-#   docker compose up -d --build
+#   docker compose pull && docker compose up -d      (image publiée sur GHCR par docker.yml)
+#   docker compose up -d --build                     (ou construction locale)
+# API_TAG (dans .env) fixe une version précise : sha-abc1234, 1.2.3... (défaut : latest)
 name: 2gelog
 
 services:
@@ -23,7 +25,7 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: 2gelog-api:latest
+    image: ghcr.io/2gether-asso/2gelog-api:${API_TAG:-latest}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -34,7 +36,7 @@ services:
         condition: service_healthy
 
   # HTTPS automatique (Let's Encrypt) : ports 80 et 443 du serveur à ouvrir/rediriger depuis la
-  # box vers cette machine, et DNS api.2gether-asso.fr pointant vers l'IP publique.
+  # box vers cette machine, et DNS planning-api.2gether-asso.fr pointant vers l'IP publique.
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

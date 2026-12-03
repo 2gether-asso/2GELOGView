@@ -1,0 +1,58 @@
+# CI : vérifications à chaque push et pull request (aucun déploiement ici).
+#   - tests de l'API (PostgreSQL réel via PGlite, aucun service externe nécessaire)
+#   - l'image Docker de l'API se construit (sans publication)
+# La publication de l'image est dans docker.yml, celle du site dans pages.yml.
+name: Check
+
+on:
+  push:
+    branches: ["main"]
+    paths: ["server/**", "src/**", "assets/**", "package.json", ".github/workflows/check.yml"]
+  pull_request:
+    paths: ["server/**", "src/**", "assets/**", "package.json", ".github/workflows/check.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (syntaxe + tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Syntaxe
+        run: find src test -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: npm test
+
+  docker:
+    name: Docker (build de l'API)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: docker-compose.yml valide
+        working-directory: server
+        run: cp .env.example .env && POSTGRES_PASSWORD=ci API_DOMAIN=ci.example docker compose config -q
+      - name: Build API
+        uses: docker/build-push-action@v6
+        with:
+          # Contexte = racine du dépôt : l'API réutilise src/ et assets/ du site.
+          context: .
+          file: server/Dockerfile
+          cache-from: type=gha,scope=api

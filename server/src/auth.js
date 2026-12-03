@@ -1,6 +1,6 @@
 // Connexion Discord (OAuth2 "authorization code", côté serveur) + sessions par cookie httpOnly.
 //
-// Le site (planning.2gether-asso.fr) et l'API (api.2gether-asso.fr) sont deux sous-domaines du
+// Le site (planning.2gether-asso.fr) et l'API (planning-api.2gether-asso.fr) sont deux sous-domaines du
 // même site : un cookie `SameSite=Lax` posé par l'API est donc bien envoyé par les fetch du site
 // (credentials: 'include'), et jamais par un site tiers.
 import crypto from 'node:crypto';

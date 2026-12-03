@@ -6,7 +6,7 @@ Le détail technique (variables, sauvegardes, restauration, diagnostic) est dans
 ## Ce qu'on déploie
 
 - Le site reste sur **GitHub Pages** (`planning.2gether-asso.fr`). Il est publié automatiquement à chaque push sur `main`.
-- L'**API** tourne en Docker Compose sur notre serveur, sous `api.2gether-asso.fr`. Le fichier est [server/docker-compose.yml](server/docker-compose.yml) et contient 4 services :
+- L'**API** tourne en Docker Compose sur notre serveur, sous `planning-api.2gether-asso.fr`. Le fichier est [server/docker-compose.yml](server/docker-compose.yml) et contient 4 services :
 
 | Service | Image | Rôle | Données persistantes |
 |---------|-------|------|----------------------|
@@ -36,14 +36,14 @@ Ils ne vont que dans `server/.env` sur le serveur.
 
 **Serveur**
 - [ ] Docker Engine ≥ 24 et le plugin `docker compose` installés.
-- [ ] DNS : enregistrement `A` `api.2gether-asso.fr` → IP publique du serveur. Ajouter un `AAAA` si le serveur a de l'IPv6. Vérifier avec `dig +short api.2gether-asso.fr`.
+- [ ] DNS : enregistrement `A` `planning-api.2gether-asso.fr` → IP publique du serveur. Ajouter un `AAAA` si le serveur a de l'IPv6. Vérifier avec `dig +short planning-api.2gether-asso.fr`.
 - [ ] Ports **80 et 443** ouverts et redirigés vers le serveur (box / pare-feu). Le port 80 est indispensable pour obtenir le certificat.
 - [ ] Vérifier que rien n'écoute déjà sur 80/443 (`ss -tlnp | grep -E ':80|:443'`). Si un reverse proxy existe déjà, voir [l'annexe A](#annexe-a--reverse-proxy-existant).
 - [ ] Prévoir où copier les sauvegardes **hors du serveur** (NAS, disque externe, stockage distant).
 
 **Projet**
 - [ ] Developer Portal Discord, application `1576635570954834090` :
-  - [ ] OAuth2 → Redirects : ajouter `https://api.2gether-asso.fr/auth/callback`.
+  - [ ] OAuth2 → Redirects : ajouter `https://planning-api.2gether-asso.fr/auth/callback`.
   - [ ] OAuth2 → copier le Client Secret.
 - [ ] Créer les webhooks : salon du programme et salon des rappels (obligatoires). Facultatifs : salon staff (tests), salon d'annonces, salons supplémentaires.
 - [ ] Clé TMDB (v3) ou jeton de lecture (v4).
@@ -85,7 +85,8 @@ Les autres valeurs (domaines, `ALLOWED_ORIGINS`, `ADMIN_DISCORD_IDS`…) sont d�
 Lancer :
 
 ```bash
-docker compose up -d --build
+docker compose pull        # télécharge l'image publiée sur GHCR (ghcr.io/2gether-asso/2gelog-api)
+docker compose up -d
 docker compose ps
 docker compose logs -f api
 ```
@@ -98,8 +99,8 @@ Le premier démarrage prend quelques minutes (build + certificat).
 Vérifications :
 
 ```bash
-curl -s https://api.2gether-asso.fr/healthz
-curl -sI https://api.2gether-asso.fr/healthz | head -1
+curl -s https://planning-api.2gether-asso.fr/healthz
+curl -sI https://planning-api.2gether-asso.fr/healthz | head -1
 docker compose logs caddy | grep -i certificate
 ```
 
@@ -112,7 +113,7 @@ docker compose logs caddy | grep -i certificate
 Avec `SHEET_SYNC_MINUTES=5`, l'API recopie le Google Sheet dans la base toutes les 5 minutes. Au bout de 5 minutes au plus :
 
 ```bash
-curl -s https://api.2gether-asso.fr/api/v1/rows | head -c 500
+curl -s https://planning-api.2gether-asso.fr/api/v1/rows | head -c 500
 ```
 
 Ça doit afficher des événements, pas `[]`.
@@ -123,7 +124,7 @@ Choisir un moment calme : pas de session en cours, et pas un lundi matin.
 
 1. **Projet** : commit et push de la V3.3 sur `main`. GitHub Pages republie le site en environ 2 minutes (onglet *Actions*).
    - À partir de là, le site lit l'API.
-   - Les connexions Discord passent par `api.2gether-asso.fr/auth/callback`.
+   - Les connexions Discord passent par `planning-api.2gether-asso.fr/auth/callback`.
 2. **Projet** : se connecter sur le site avec un compte listé dans `ADMIN_DISCORD_IDS`. Il devient admin automatiquement.
 3. **Projet** : Espace Admin → Membres & rôles → **Importer les anniversaires depuis le Google Sheet**.
    - Le planning est déjà là, grâce à l'étape 2.
@@ -166,11 +167,11 @@ Choisir un moment calme : pas de session en cours, et pas un lundi matin.
 - **Mises à jour** :
 
   ```bash
-  cd 2GELOGView && git pull && cd server && docker compose up -d --build
+  cd 2GELOGView/server && git pull && docker compose pull && docker compose up -d
   ```
 
   Les migrations s'appliquent seules au démarrage. Mettre à jour le serveur **avant ou en même temps** que le push du site quand une version touche les deux.
-- **Supervision** : surveiller `https://api.2gether-asso.fr/healthz`, par exemple avec Uptime Kuma ou une alerte toutes les 5 minutes.
+- **Supervision** : surveiller `https://planning-api.2gether-asso.fr/healthz`, par exemple avec Uptime Kuma ou une alerte toutes les 5 minutes.
   - Le conteneur `api` a aussi un healthcheck Docker.
 - **Logs** : `docker compose logs --since 1h api`. Les logs Docker n'ont pas de rotation par défaut : prévoir `max-size` dans `/etc/docker/daemon.json`, par exemple `"log-opts": {"max-size": "10m", "max-file": "3"}`.
 - **Fuseau** : tout est en `Europe/Paris` (rappels, post du lundi 9h). Ne pas changer `TZ`.
@@ -199,7 +200,7 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Le proxy existant doit envoyer `api.2gether-asso.fr` vers `127.0.0.1:8080`, avec :
+Le proxy existant doit envoyer `planning-api.2gether-asso.fr` vers `127.0.0.1:8080`, avec :
 
 - en-têtes `Host`, `X-Forwarded-For` et `X-Forwarded-Proto` (l'API fait confiance au proxy) ;
 - taille de requête d'au moins **10 Mo** (images jusqu'à 8 Mo ; nginx : `client_max_body_size 10m;`) ;
