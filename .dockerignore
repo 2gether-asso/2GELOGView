@@ -1,5 +1,22 @@
+# Contexte de build de l'image API = racine du dépôt (voir server/Dockerfile).
+# Liste blanche : seul ce que le Dockerfile copie entre dans le contexte, ce qui évite d'envoyer
+# le site (index.html, ~180 Ko), les images de l'app, .git, les .env et les sauvegardes.
+*
+
+# Modules partagés du site
+!package.json
+!src
+!assets/fonts
+!assets/img
+
+# API
+!server/package.json
+!server/package-lock.json
+!server/src
+!server/migrations
+
 **/node_modules
-.git
-server/.env
-server/backups
-*.ics
+**/.env
+**/.env.*
+**/*.log
+**/.DS_Store
