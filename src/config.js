@@ -59,7 +59,7 @@ export const CONFIG = {
     // proxy TMDB, rappels Discord et post du programme. Les secrets (webhooks Discord, clé TMDB,
     // secret OAuth) vivent UNIQUEMENT dans le .env du serveur, jamais dans ce dépôt.
     // "" = ancien mode sans API (Google Sheet + n8n), gardé uniquement comme repli de transition.
-    API_URL: "https://api.2gether-asso.fr",
+    API_URL: "https://planning-api.2gether-asso.fr",
     // Export CSV du planning (mêmes colonnes que l'ancien Google Sheet) : lu par les scripts CI
     // (aperçus Discord, flux .ics) et le widget. Retombe sur le Sheet en mode sans API.
     get PLANNING_CSV_URL() {
