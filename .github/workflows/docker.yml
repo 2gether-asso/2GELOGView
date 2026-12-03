@@ -1,0 +1,88 @@
+# CD : construit et publie l'image Docker de l'API sur GitHub Container Registry.
+#   ghcr.io/<propriétaire>/2gelog-api
+#
+# Tags publiés :
+#   - latest         : dernière version de main (utilisée en production)
+#   - sha-<commit>   : chaque build, pour revenir à une version précise
+#   - 1.2.3 / 1.2    : quand un tag git v1.2.3 est poussé
+# Le serveur récupère l'image avec `docker compose pull` (voir DEPLOIEMENT.md).
+# Les vérifications (tests, build de contrôle) sont dans check.yml.
+name: Docker (GHCR)
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+    paths:
+      - "server/**"
+      - "src/**"
+      - "assets/fonts/**"
+      - "assets/img/**"
+      - "package.json"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  publish:
+    name: Publier 2gelog-api
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/2gelog-api
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=2gelog-api
+            org.opencontainers.image.description=API 2GELOG (Fastify + PostgreSQL)
+      - uses: docker/build-push-action@v6
+        with:
+          # Contexte = racine du dépôt : l'API réutilise src/ et assets/ du site.
+          context: .
+          file: server/Dockerfile
+          # amd64 + arm64 : serveur classique comme Raspberry Pi / instance ARM.
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
