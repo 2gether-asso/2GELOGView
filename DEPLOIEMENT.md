@@ -85,7 +85,8 @@ Les autres valeurs (domaines, `ALLOWED_ORIGINS`, `ADMIN_DISCORD_IDS`…) sont d�
 Lancer :
 
 ```bash
-docker compose up -d --build
+docker compose pull        # télécharge l'image publiée sur GHCR (ghcr.io/2gether-asso/2gelog-api)
+docker compose up -d
 docker compose ps
 docker compose logs -f api
 ```
@@ -166,7 +167,7 @@ Choisir un moment calme : pas de session en cours, et pas un lundi matin.
 - **Mises à jour** :
 
   ```bash
-  cd 2GELOGView && git pull && cd server && docker compose up -d --build
+  cd 2GELOGView/server && git pull && docker compose pull && docker compose up -d
   ```
 
   Les migrations s'appliquent seules au démarrage. Mettre à jour le serveur **avant ou en même temps** que le push du site quand une version touche les deux.
