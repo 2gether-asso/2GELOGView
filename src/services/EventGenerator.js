@@ -3,6 +3,8 @@ import { MetadataParser } from '../parsers/MetadataParser.js';
 import { CONFIG } from '../config.js';
 import { SearchEngine } from './SearchEngine.js';
 import { parseOccurrenceExceptions, formatOccurrenceDate } from './OccurrenceExceptions.js';
+import { parseReplacement } from '../parsers/SheetConventions.js';
+import { parseLive, findLiveOccurrence, LIVE_MAX_HOURS } from './LiveSession.js';
 
 // Repli utilisé pour estimer la fin d'un épisode quand sa ligne n'a aucune "Durée Réelle"
 // renseignée (ex: dates ajoutées avant d'avoir le chrono exact) : une fois la vraie durée
@@ -16,10 +18,57 @@ export class EventGenerator {
      * @param {Object} row - Ligne du CSV issue de PapaParse
      * @returns {Array<Object>} Liste des instances générées
      */
+    /**
+     * « À planifier » (V3.4) : une ligne titrée SANS date de début ni date dans ses notes
+     * (typiquement les lignes orange `#prevu` en tête du tableur : séries annoncées, pas encore
+     * calées). generate() n'en produit aucune occurrence (comportement historique inchangé) ;
+     * cette fonction, séparée, en fait une fiche pour la liste « À planifier » du site.
+     * @returns {Object|null}
+     */
+    static unscheduled(row) {
+        const title = row?.["Nom de l'event"]?.trim();
+        if (!title) return null;
+        if (DateUtils.parseDate(row["Date de début"])) return null;
+        const rawNotes = [row["Tags"], row["Notes"]].filter(Boolean).join("\n");
+        if (DateUtils.extractDate(rawNotes)) return null;
+        if (/annul[eé]|report[eé]/i.test(rawNotes) || row["Type d'event"] === "Annulé / Reporté") return null;
+        const parsed = MetadataParser.parse(rawNotes);
+        const type = row["Type d'event"] || "Événement";
+        const theme = CONFIG.THEMES[type] || CONFIG.THEMES.default;
+        return {
+            id: row.id ?? null,
+            title,
+            type,
+            col: theme.col,
+            img: theme.img,
+            image: parsed.meta.image || null,
+            tmdb: parsed.meta.tmdb || null,
+            tags: (parsed.tags || []).filter(t => t.toLowerCase() !== 'prevu'),
+            notes: parsed.content || "",
+            participants: parsed.participants || [],
+        };
+    }
+
     static generate(row) {
         const instances = this._generateBase(row);
         if (instances.length === 0) return instances;
-        return this._applyExceptions(instances, [row["Tags"], row["Notes"]].filter(Boolean).join("\n"));
+        const rawNotes = [row["Tags"], row["Notes"]].filter(Boolean).join("\n");
+        return this._applyLive(this._applyExceptions(instances, rawNotes), rawNotes);
+    }
+
+    /**
+     * Séance démarrée depuis l'éditeur (`@live:`, voir LiveSession.js) : l'occurrence concernée est
+     * « En cours » quelle que soit sa fin prévue, jusqu'à « Terminer » (ou LIVE_MAX_HOURS au plus).
+     */
+    static _applyLive(instances, rawNotes) {
+        const liveIso = parseLive(rawNotes);
+        const target = findLiveOccurrence(instances, liveIso);
+        if (!target) return instances;
+        const elapsed = Date.now() - new Date(liveIso).getTime();
+        const running = elapsed >= -15 * 60000 && elapsed <= LIVE_MAX_HOURS * 3600000;
+        return instances.map(inst => (inst === target
+            ? { ...inst, liveStartedAt: liveIso, ...(running ? { progressStatus: "En Cours", isLive: true } : {}) }
+            : inst));
     }
 
     /**
@@ -172,7 +221,9 @@ export class EventGenerator {
         const baseConfig = {
             heure: heureGlobale,
             isContre,
-            isCanceled: isCanceledBase
+            isCanceled: isCanceledBase,
+            // « Remplacé par … » (V3.4) : ce qui a été fait à la place (affiché dans la modale).
+            replacedBy: isContre ? parseReplacement(rawNotes) : null
         };
 
         // La cellule "Durée Réelle" a-t-elle été renseignée, même à 0 (ex: une Gazette, qui
@@ -259,9 +310,8 @@ export class EventGenerator {
             validEntries.forEach(({ iso, explicit }, i) => {
                 const { count } = entries[i];
                 const { duration: effectiveDuration, isEstimate } = durations[i];
-                const startNum = episodeCounter + 1;
-                episodeCounter += count;
-                const label = count > 1 ? `Épisodes ${startNum}-${episodeCounter}` : `Épisode ${episodeCounter}`;
+                const { label, next } = this._episodeLabel(explicit?.text, episodeCounter, count);
+                episodeCounter = next;
                 const heureInst = explicit?.heure || heureGlobale;
                 // Pas de "Date de fin" par occurrence pour une série hebdo (celle du tableur
                 // ne concerne que la fin de la série entière) : la fin se calcule toujours
@@ -296,9 +346,8 @@ export class EventGenerator {
                 // numérotation doit avancer d'autant (pas de +1 systématique), sous peine de
                 // décaler l'étiquette affichée par rapport au texte réel de l'entrée suivante.
                 const { count } = entries[i];
-                const startNum = episodeCounter + 1;
-                episodeCounter += count;
-                const label = count > 1 ? `Épisodes ${startNum}-${episodeCounter}` : `Épisode ${episodeCounter}`;
+                const { label, next } = this._episodeLabel(ep.text, episodeCounter, count);
+                episodeCounter = next;
                 const heureInst = ep.heure || heureGlobale;
                 const { duration: effectiveDuration, isEstimate } = durations[i];
                 const durationEnd = this.computeDurationEnd(ep.date, heureInst, effectiveDuration);
@@ -432,7 +481,14 @@ export class EventGenerator {
         // Pas de fin connue, ou fin estimée (repli DEFAULT_EPISODE_DURATION_MINUTES faute de
         // vraie "Durée Réelle") : pas assez fiable pour conclure "Terminé", on reste "En Cours"
         // une fois démarré, en attendant la vraie donnée dans le tableur.
-        if (!instance.end || instance.endIsEstimate) return "En Cours";
+        // Mais pas indéfiniment : au-delà de LIVE_GRACE_HOURS sans fin connue, la séance a
+        // forcément eu lieu - elle restait sinon « En cours » des mois durant tant que personne
+        // n'avait rempli la durée (13 séances dans le tableur réel). Le bouton « Terminer » de
+        // l'éditeur remplit désormais la durée automatiquement.
+        if (!instance.end || instance.endIsEstimate) {
+            const graceMs = (CONFIG.LIVE_GRACE_HOURS || 6) * 3600000;
+            return now - startWithTime <= graceMs ? "En Cours" : "Terminé";
+        }
 
         // Une fin "date seule" (YYYY-MM-DD, borne exclusive d'un bandeau allDay) désigne le
         // début du jour suivant la dernière journée réelle ; une fin complète (avec l'heure)
@@ -498,8 +554,46 @@ export class EventGenerator {
      * @param {string} text
      * @returns {number}
      */
+    /**
+     * Étiquette d'épisode d'une occurrence de série. Quand le texte saisi donne des numéros
+     * ("S6 Ep 3 à 5", "Episodes 0 et 1"), ils font foi : avant, la numérotation automatique
+     * repartait de 1 (série commencée en cours de saison) et contredisait le texte affiché juste
+     * à côté. Sinon, on continue la numérotation automatique.
+     * @returns {{label: string, next: number}} next = dernier numéro couvert
+     */
+    static _episodeLabel(text, counter, count) {
+        const r = this._explicitEpisodeRange(text);
+        if (r) return { label: r.from === r.to ? `Épisode ${r.from}` : `Épisodes ${r.from}-${r.to}`, next: r.to };
+        const startNum = counter + 1;
+        const next = counter + count;
+        return { label: count > 1 ? `Épisodes ${startNum}-${next}` : `Épisode ${next}`, next };
+    }
+
+    /** Numéros d'épisodes écrits dans le texte, sans le numéro de saison ("S2", "Saison 2"). */
+    static _explicitEpisodeRange(text) {
+        // Seulement un texte qui parle d'épisodes ("Episode 4", "Ép. 3", "S2 Ep 10 à 12") :
+        // "1re partie" ou "Finale" gardent la numérotation automatique.
+        if (!text) return null;
+        const body = this._stripSeason(text);
+        if (!/[ée]p(?:isodes?|\.)?\s*\d/i.test(body)) return null;
+        const range = body.match(/(\d+)\s*(?:à|-)\s*(\d+)/i);
+        if (range) {
+            const from = parseInt(range[1], 10);
+            const to = parseInt(range[2], 10);
+            if (to >= from) return { from, to };
+        }
+        const nums = (body.match(/\d+/g) || []).map(Number);
+        return nums.length ? { from: Math.min(...nums), to: Math.max(...nums) } : null;
+    }
+
+    static _stripSeason(text) {
+        return String(text).replace(/\b(?:S|Saison\s*)\d+\b/gi, ' ');
+    }
+
     static _countEpisodesInText(text) {
         if (!text) return 1;
+        // Le numéro de saison n'est pas un épisode : "S1 Ep 16 et 17" en couvre 2, pas 3.
+        text = this._stripSeason(text);
         const rangeMatch = text.match(/(\d+)\s*(?:à|-)\s*(\d+)/i);
         if (rangeMatch) {
             const from = parseInt(rangeMatch[1], 10);
@@ -558,6 +652,13 @@ export class EventGenerator {
             clips: parsedNotes.meta.clip || [],
             shorts: parsedNotes.meta.short || [],
             screens: parsedNotes.meta.screen || [],
+            // V3.4 (voir SheetConventions.js) : participants « Ft. … », dons d'un Meet Up
+            // caritatif, et titre initialement prévu d'une « Contre Soirée ».
+            participants: parsedNotes.participants || [],
+            raised: parsedNotes.raised ?? null,
+            beneficiary: parsedNotes.beneficiary ?? null,
+            originalTitle: isContre ? title : null,
+            replacedBy: null,
             ...restOverrides
         };
 

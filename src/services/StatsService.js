@@ -13,6 +13,10 @@ export class StatsService {
             byType: {},
             byPlatform: {},
             byHost: {},
+            // V3.4 : « Ft. … » du tableur (nombre de séances par participant, clé en minuscules)
+            // et événements caritatifs (« € récoltés / au profit de », une fois par ligne).
+            byParticipant: {},
+            charity: { total: 0, events: [] },
             counters: {
                 annulations: 0,
                 reports: 0,
@@ -20,6 +24,7 @@ export class StatsService {
             }
         };
 
+        const charitySeen = new Set();
         events.forEach(event => {
             if (event.isPlanned) {
                 stats.counters.totalPlanned++;
@@ -64,6 +69,20 @@ export class StatsService {
                     if (!stats.byTag[cleanTag]) stats.byTag[cleanTag] = 0;
                     stats.byTag[cleanTag] += duration;
                 });
+            }
+
+            for (const name of new Set((event.participants || []).map(p => p.trim().toLowerCase()).filter(Boolean))) {
+                stats.byParticipant[name] = (stats.byParticipant[name] || 0) + 1;
+            }
+
+            if (event.raised) {
+                // Un Meet Up sur plusieurs jours peut donner plusieurs occurrences : comptées une fois.
+                const key = `${event.originalTitle || event.title}|${event.beneficiary || ''}|${event.raised}`;
+                if (!charitySeen.has(key)) {
+                    charitySeen.add(key);
+                    stats.charity.total += event.raised;
+                    stats.charity.events.push({ title: event.title, raised: event.raised, beneficiary: event.beneficiary || null, start: event.start });
+                }
             }
         });
 

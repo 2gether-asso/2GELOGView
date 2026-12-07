@@ -49,7 +49,8 @@ Ils ne vont que dans `server/.env` sur le serveur.
 - [ ] Clé TMDB (v3) ou jeton de lecture (v4).
 - [ ] Optionnel, pour les événements Discord automatiques :
   - [ ] Bot → Reset Token.
-  - [ ] Inviter le bot avec la permission *Manage Events*.
+  - [ ] Inviter le bot avec les permissions *Create Events* et *Manage Events* (« Créer des événements » et « Gérer les événements »).
+  - [ ] Après démarrage : Espace Admin → Membres & rôles → **Tester la configuration du bot** doit être tout vert.
   - [ ] Noter l'ID du serveur Discord.
 - [ ] Transmettre ces valeurs au responsable serveur par un canal privé.
 

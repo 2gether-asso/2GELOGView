@@ -457,7 +457,9 @@ function drawQr(ctx, matrix, x, y, size) {
     ctx.fillStyle = '#0f172a';
     for (let r = 0; r < matrix.size; r++) {
         for (let c = 0; c < matrix.size; c++) {
-            if (matrix.data[r * matrix.size + c]) {
+            // Uint8Array (serveur) ou chaîne "0101..." : '0' est une chaîne non vide, donc vraie.
+            const v = matrix.data[r * matrix.size + c];
+            if (v === 1 || v === true || v === '1') {
                 ctx.fillRect(x + (c + quiet) * cell, y + (r + quiet) * cell, Math.ceil(cell), Math.ceil(cell));
             }
         }

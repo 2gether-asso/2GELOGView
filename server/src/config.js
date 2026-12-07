@@ -43,6 +43,8 @@ export function loadEnv(env = process.env) {
         staffWebhookUrl: env.DISCORD_STAFF_WEBHOOK_URL || '',
         extraProgWebhooks: env.DISCORD_EXTRA_PROG_WEBHOOKS || '',
         announceWebhookUrl: env.DISCORD_ANNOUNCE_WEBHOOK_URL || '',
+        // Salon où annoncer le début réel d'une séance (bouton « Démarrer »). Vide = salon d'annonces.
+        liveWebhookUrl: env.DISCORD_LIVE_WEBHOOK_URL || '',
         // Bot (facultatif) pour synchroniser les "Événements" natifs du serveur Discord.
         discordBotToken: env.DISCORD_BOT_TOKEN || '',
         discordGuildId: env.DISCORD_GUILD_ID || '',

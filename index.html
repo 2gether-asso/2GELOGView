@@ -733,6 +733,11 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
                 <span class="hidden sm:inline">Année</span>
             </button>
+            <!-- Ciné & idées (V3.4, voir CommunityView.js) : à planifier, Ciné-choix, Boîte à idées. -->
+            <button id="btn-toggle-community" title="Ciné & idées : à planifier, votes ciné, boîte à idées" aria-label="Ciné et idées" class="flex items-center gap-1.5 text-xxs font-bold text-slate-400 hover:text-white hover:bg-white/10 px-3 py-1.5 rounded-lg border border-white/5 bg-white/5 transition-all">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4 shrink-0" aria-hidden="true"><path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"></path></svg>
+                <span class="hidden sm:inline">Ciné &amp; idées</span>
+            </button>
 
             <div class="hidden sm:block h-5 w-px bg-white/15 mx-1.5" aria-hidden="true"></div>
 
@@ -1015,6 +1020,7 @@
             <div id="timeline-view" class="hidden w-full h-full overflow-y-auto custom-scroll pr-1"></div>
             <div id="today-view" class="hidden w-full h-full overflow-y-auto custom-scroll pr-1"></div>
             <div id="year-view" class="hidden w-full h-full overflow-y-auto custom-scroll pr-1"></div>
+            <div id="community-view" class="hidden w-full h-full overflow-y-auto custom-scroll pr-1"></div>
             <!-- Mode Kiosque (V2.6, voir KioskView.js) : n'est jamais un "vrai" currentViewMode
                  (voir enterKioskMode/exitKioskMode dans main.js) - juste une bascule directe
                  hidden/visible par-dessus la vue déjà active, restaurée telle quelle à la sortie. -->
@@ -1083,6 +1089,12 @@
                             </div>
                             <div id="stat-hosts-container" class="flex flex-col gap-1"></div>
                         </div>
+                        <!-- V3.4 : « Ft. … » et événements caritatifs du tableur (voir StatsService). -->
+                        <div id="stat-participants-panel" class="glass-panel rounded-xl p-2.5 shadow-sm hidden">
+                            <div class="text-2xs font-bold text-slate-400 uppercase tracking-widest mb-1.5">👥 Participants fréquents</div>
+                            <div id="stat-participants-container" class="flex flex-wrap gap-1"></div>
+                        </div>
+                        <div id="stat-charity-panel" class="glass-panel rounded-xl p-2.5 text-xxs text-slate-400 shadow-sm hidden"></div>
                         <div class="glass-panel rounded-xl p-2.5 flex items-center justify-between text-xxs text-slate-400 shadow-sm">
                             <span class="flex items-center gap-1.5">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-3.5 h-3.5 text-slate-500" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
@@ -1310,6 +1322,10 @@
 
             <!-- Masqué entièrement (pas juste un texte de repli "Aucune note...") quand
                  l'événement n'a réellement aucune note - voir ModalView.open. -->
+            <!-- V3.4 : conventions du tableur rendues lisibles (contre-soirée, dons, participants
+                 « Ft. ») - voir ModalView._renderSheetExtras. Masqué s'il n'y a rien. -->
+            <div id="modal-extras" class="space-y-2 hidden"></div>
+
             <div id="modal-notes-container" class="bg-black/20 p-3 rounded-xl border border-white/5 flex flex-col space-y-1 hidden">
                 <div class="text-slate-400 font-bold text-3xs uppercase tracking-wider">📝 Notes complémentaires</div>
                 <p id="modal-event-notes" class="text-slate-300 italic text-xs leading-relaxed whitespace-pre-line"></p>

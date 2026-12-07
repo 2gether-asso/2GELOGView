@@ -68,8 +68,41 @@ export function formatChange(change) {
 export function createAnnouncementService({ db, env, discord, log = console }) {
     const webhook = () => env.announceWebhookUrl || env.reminderWebhookUrl || env.progWebhookUrl;
 
+    const liveWebhook = () => env.liveWebhookUrl || webhook();
+
     return {
         get configured() { return Boolean(webhook()); },
+        get liveConfigured() { return Boolean(liveWebhook()); },
+
+        /**
+         * « C'est parti ! » : annonce le début réel d'une séance (bouton Démarrer de l'éditeur),
+         * en mentionnant les membres qui la suivent et, si demandé, le rôle des membres.
+         */
+        async announceLive(inst, { message = '', pingRole = false } = {}) {
+            if (!liveWebhook()) return { sent: 0, error: 'Aucun webhook Discord configuré pour les annonces.' };
+            const { rows } = await db.query('SELECT DISTINCT discord_id FROM reminder_subscriptions WHERE title = $1', [inst.title]);
+            const ids = rows.map(r => r.discord_id).slice(0, 90);
+            const detail = [inst.episode || inst.sub, inst.meta?.plateforme || inst.meta?.platform].filter(Boolean).join(' · ');
+            const salon = inst.meta?.salon || inst.meta?.discord;
+            const role = pingRole && env.memberRoleId ? `<@&${env.memberRoleId}> ` : '';
+            const lines = [
+                `${role}🔴 **C'est parti !** **${inst.title}** commence maintenant${detail ? ` (${detail})` : ''}.`,
+                String(message || '').trim().slice(0, 600),
+                salon && /^https?:\/\//.test(salon) ? `👉 Rejoindre : ${salon}` : (inst.location && inst.location !== 'Discord 2GETHER' ? `📍 ${inst.location}` : ''),
+                ids.length ? ids.map(id => `<@${id}>`).join(' ') : '',
+                `${env.siteUrl}/?event=${encodeURIComponent(inst.id)}`
+            ].filter(Boolean);
+            try {
+                await discord.postWebhook(liveWebhook(), {
+                    content: lines.join('\n').slice(0, 1990),
+                    allowed_mentions: { users: ids, roles: role ? [env.memberRoleId] : [] }
+                });
+                return { sent: 1 };
+            } catch (err) {
+                log.warn?.({ err }, 'Annonce de début de séance échouée');
+                return { sent: 0, error: err.message };
+            }
+        },
 
         /** Annonce les changements d'une modification (no-op si rien de notable). */
         async announce(beforeRow, afterRow, now = new Date()) {

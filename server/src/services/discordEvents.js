@@ -42,6 +42,7 @@ export function createDiscordEventsService({ db, env, planning, discord, log = c
 
     return {
         get configured() { return discord.botConfigured; },
+        diagnose: () => discord.diagnoseBot(),
         async status() {
             const { rows } = await db.query('SELECT COUNT(*)::int AS n FROM discord_scheduled_events');
             return { configured: discord.botConfigured, enabled: await getEnabled(), synced: rows[0].n, days: env.discordEventsDays, lastRun };
@@ -54,11 +55,34 @@ export function createDiscordEventsService({ db, env, planning, discord, log = c
             );
         },
 
+        /**
+         * Passe l'événement Discord d'une occurrence « en cours » (2) ou « terminé » (3), si le bot
+         * l'avait créé. Sans effet (null) sinon : bot absent, événement jamais synchronisé...
+         */
+        async setLiveStatus(inst, status) {
+            if (!discord.botConfigured || !inst?.rowId) return null;
+            const { rows } = await db.query('SELECT event_id FROM discord_scheduled_events WHERE key = $1', [scheduledEventKey(inst)]);
+            if (!rows[0]) return null;
+            try {
+                await discord.updateScheduledEvent(rows[0].event_id, { status: status === 'active' ? 2 : 3 });
+                if (status !== 'active') await db.query('DELETE FROM discord_scheduled_events WHERE key = $1', [scheduledEventKey(inst)]);
+                return { ok: true };
+            } catch (err) {
+                log.warn?.({ err }, "Statut de l'événement Discord non mis à jour");
+                return { ok: false, error: err.message };
+            }
+        },
+
         async sync(now = new Date()) {
-            if (!discord.botConfigured || !(await getEnabled())) return { skipped: true };
+            if (!discord.botConfigured) return { skipped: true, reason: 'Bot non configuré (DISCORD_BOT_TOKEN / DISCORD_GUILD_ID).' };
+            if (!(await getEnabled())) return { skipped: true, reason: 'Option désactivée dans les réglages de la rédaction.' };
             const limit = now.getTime() + env.discordEventsDays * 86400000;
             const desired = new Map();
+            // Séances démarrées en direct : leur événement Discord est « en cours », on n'y touche plus
+            // (ni modification, ni suppression) jusqu'à « Terminer ».
+            const liveKeys = new Set();
             for (const inst of await planning.instances()) {
+                if (inst.isLive && inst.rowId) { liveKeys.add(scheduledEventKey(inst)); continue; }
                 if (inst.isCanceled || inst.isPlanned || inst.allDay || !inst.rowId) continue;
                 const t = new Date(inst.start).getTime();
                 // Discord refuse de créer un événement déjà commencé.
@@ -68,18 +92,35 @@ export function createDiscordEventsService({ db, env, planning, discord, log = c
             const { rows: existing } = await db.query('SELECT * FROM discord_scheduled_events');
             const known = new Map(existing.map(r => [r.key, r]));
             let ops = 0;
-            const result = { created: 0, updated: 0, deleted: 0, errors: 0 };
+            const result = { created: 0, updated: 0, deleted: 0, errors: 0, pending: false, lastError: null };
+            const fail = (err, key, what) => {
+                result.errors++;
+                // Message lisible dans l'Espace Admin (sans le jeton, jamais présent dans le message).
+                result.lastError = String(err?.message || err).slice(0, 400);
+                log.warn?.({ err, key }, what);
+            };
 
             for (const [key, inst] of desired) {
-                if (ops >= MAX_OPS_PER_RUN) break;
+                if (ops >= MAX_OPS_PER_RUN) { result.pending = true; break; }
                 const payload = scheduledEventPayload(inst, env.siteUrl);
                 const hash = crypto.createHash('sha1').update(JSON.stringify(payload)).digest('hex');
                 const row = known.get(key);
                 if (row && row.payload_hash === hash) continue;
                 ops++;
                 try {
+                    let updated = false;
                     if (row) {
-                        await discord.updateScheduledEvent(row.event_id, payload);
+                        try {
+                            await discord.updateScheduledEvent(row.event_id, payload);
+                            updated = true;
+                        } catch (err) {
+                            // Supprimé à la main dans Discord (404) : on le recrée plutôt que d'échouer
+                            // à chaque passage, pour toujours.
+                            if (err.status !== 404) throw err;
+                            await db.query('DELETE FROM discord_scheduled_events WHERE key = $1', [key]);
+                        }
+                    }
+                    if (updated) {
                         await db.query('UPDATE discord_scheduled_events SET payload_hash = $2, starts_at = $3, updated_at = now() WHERE key = $1', [key, hash, payload.scheduled_start_time]);
                         result.updated++;
                     } else {
@@ -88,27 +129,26 @@ export function createDiscordEventsService({ db, env, planning, discord, log = c
                         result.created++;
                     }
                 } catch (err) {
-                    result.errors++;
-                    log.warn?.({ err, key }, 'Synchro événement Discord échouée');
+                    fail(err, key, 'Synchro événement Discord échouée');
                 }
             }
 
             for (const row of existing) {
-                if (desired.has(row.key)) continue;
-                // Déjà commencé/passé : Discord le gère (terminé), on oublie juste la correspondance.
+                if (desired.has(row.key) || liveKeys.has(row.key)) continue;
+                // Déjà commencé : on garde la correspondance 24 h (pour pouvoir le passer « terminé »
+                // depuis le bouton Terminer), puis on l'oublie ; Discord clôt seul les anciens.
                 if (new Date(row.starts_at).getTime() <= now.getTime()) {
-                    await db.query('DELETE FROM discord_scheduled_events WHERE key = $1', [row.key]);
+                    if (now.getTime() - new Date(row.starts_at).getTime() > 86400000) await db.query('DELETE FROM discord_scheduled_events WHERE key = $1', [row.key]);
                     continue;
                 }
-                if (ops >= MAX_OPS_PER_RUN) break;
+                if (ops >= MAX_OPS_PER_RUN) { result.pending = true; break; }
                 ops++;
                 try {
                     await discord.deleteScheduledEvent(row.event_id);
                     await db.query('DELETE FROM discord_scheduled_events WHERE key = $1', [row.key]);
                     result.deleted++;
                 } catch (err) {
-                    result.errors++;
-                    log.warn?.({ err, key: row.key }, 'Suppression événement Discord échouée');
+                    fail(err, row.key, 'Suppression événement Discord échouée');
                 }
             }
             lastRun = { at: now.toISOString(), ...result };

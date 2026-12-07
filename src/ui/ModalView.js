@@ -11,6 +11,7 @@ import { Icons } from './Icons.js';
 import { showToast } from './Toast.js';
 import { renderAvatarInitials } from '../utils/Avatar.js';
 import { formatCountdown, formatMinutes } from '../utils/Format.js';
+import { formatEuros } from '../parsers/SheetConventions.js';
 
 // Lieu par défaut (voir EventGenerator) : la carte "Lieu" est masquée quand elle ne
 // contient rien de plus informatif que cette valeur par défaut.
@@ -25,6 +26,37 @@ export class ModalView {
      * @param {Function} onHostClick - Callback appelé avec le nom (non normalisé) de l'organisateur cliqué
      * @param {Function} getAllEvents - Renvoie le dépôt complet (pour les suggestions "événements similaires")
      */
+    /** Recherche libre (clic sur un participant) - posé par main.js. */
+    static setSearchHandler(fn) { this._onSearch = fn; }
+
+    /**
+     * Conventions du tableur (V3.4, voir SheetConventions.js) : séance remplacée (« Contre
+     * Soirée » : ce qui était prévu et ce qui a été fait), dons d'un Meet Up caritatif, et
+     * participants « Ft. … » cliquables (lance une recherche sur le pseudo).
+     */
+    static _renderSheetExtras(event) {
+        const box = document.getElementById('modal-extras');
+        if (!box) return;
+        const parts = [];
+        if (event.originalTitle) {
+            parts.push(`<div class="bg-sky-500/10 p-3 rounded-xl border border-sky-500/20 text-xs text-sky-100">
+                <div class="text-sky-300 font-bold text-3xs uppercase tracking-wider mb-1">🔄 Séance remplacée</div>
+                Prévu : <b>${escapeHtml(event.originalTitle)}</b>${event.replacedBy ? ` · remplacé par <b>${escapeHtml(event.replacedBy)}</b>` : ''}</div>`);
+        }
+        if (event.raised || event.beneficiary) {
+            parts.push(`<div class="bg-emerald-500/10 p-3 rounded-xl border border-emerald-500/20 text-xs text-emerald-100">
+                <div class="text-emerald-300 font-bold text-3xs uppercase tracking-wider mb-1">💚 Événement caritatif</div>
+                ${event.raised ? `<b class="text-base text-white">${escapeHtml(formatEuros(event.raised))}</b> récoltés` : ''}${event.beneficiary ? `${event.raised ? ' ' : ''}au profit de <b>${escapeHtml(event.beneficiary)}</b>` : ''}</div>`);
+        }
+        if (event.participants?.length) {
+            parts.push(`<div class="bg-black/20 p-3 rounded-xl border border-white/5">
+                <div class="text-slate-400 font-bold text-3xs uppercase tracking-wider mb-1.5">👥 Participants (${event.participants.length})</div>
+                <div class="flex flex-wrap gap-1.5">${event.participants.map(p => `<button data-participant="${escapeHtml(p)}" title="Voir les séances avec ${escapeHtml(p)}" class="inline-flex items-center gap-1 text-2xs bg-white/5 border border-white/5 text-slate-200 hover:bg-indigo-600 hover:text-white px-2 py-0.5 rounded-md transition-all">${renderAvatarInitials(p)}${escapeHtml(p)}</button>`).join('')}</div></div>`);
+        }
+        box.innerHTML = parts.join('');
+        box.classList.toggle('hidden', parts.length === 0);
+    }
+
     static init(onTagClick = null, onReminderChange = null, onHostClick = null, getAllEvents = null) {
         if (this._initialized) return;
         this._initialized = true;
@@ -109,6 +141,13 @@ export class ModalView {
             const tag = btn.dataset.tag;
             this.hide();
             if (this._onTagClick) this._onTagClick(tag);
+        });
+
+        document.getElementById('modal-extras').addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-participant]');
+            if (!btn) return;
+            this.hide();
+            if (this._onSearch) this._onSearch(btn.dataset.participant);
         });
 
         document.getElementById('modal-event-host').addEventListener('click', () => {
@@ -328,6 +367,7 @@ export class ModalView {
             notesContainer.classList.add('hidden');
         }
         this._renderNotesVideo(event.notes);
+        this._renderSheetExtras(event);
 
         this._renderHighlights(event);
 

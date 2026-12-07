@@ -46,6 +46,19 @@ function loadBrowserImage(src) {
     return imageCache.get(url);
 }
 
+// L'aperçu doit tenir dans l'écran : la colonne de droite est collante et défile séparément.
+// Avant, seul l'aperçu était "sticky" alors qu'il est souvent plus haut que l'écran : la liste
+// des posts envoyés passait dessous pendant le défilement.
+const PREVIEW_IMAGE_CLASS = 'block max-w-full w-auto h-auto mx-auto xl:max-h-[calc(100vh-9rem)]';
+
+// La matrice QR arrive de l'API sous forme de chaîne "0101..." : la convertir en nombres, sinon
+// chaque "0" (chaîne non vide, donc vraie) était dessiné en noir et l'aperçu montrait un carré
+// plein au lieu du QR code.
+function qrFromApi(q) {
+    if (!q || !Number.isInteger(q.size) || typeof q.data !== 'string' || q.data.length !== q.size * q.size) return null;
+    return { size: q.size, data: Uint8Array.from(q.data, ch => (ch === '1' ? 1 : 0)) };
+}
+
 const qrCache = new Map();
 const browserEnv = {
     createCanvas(w, h) {
@@ -61,8 +74,13 @@ const browserEnv = {
         return info?.imageUrl || null;
     },
     qrMatrix(text) {
-        if (!qrCache.has(text)) qrCache.set(text, api(`/api/v1/qr?text=${encodeURIComponent(text)}`).catch(() => null));
-        return qrCache.get(text);
+        if (!qrCache.has(text)) {
+            const p = api(`/api/v1/qr?text=${encodeURIComponent(text)}`).then(qrFromApi);
+            // Un échec (API momentanément injoignable) n'est pas mis en cache : réessayé au prochain rendu.
+            p.catch(() => qrCache.delete(text));
+            qrCache.set(text, p);
+        }
+        return qrCache.get(text).catch(() => null);
     }
 };
 
@@ -245,8 +263,8 @@ export function mountProgBuilder(root, getEvents) {
                 </div>
             </div>
 
-            <div class="min-w-0 space-y-6">
-                <div class="xl:sticky xl:top-0">
+            <div class="min-w-0 space-y-6 xl:sticky xl:top-4 xl:self-start xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto custom-scroll xl:pr-1">
+                <div>
                     <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
                         <div class="flex gap-1 bg-black/20 p-1 rounded-xl border border-white/5" role="group" aria-label="Mode d'aperçu">
                             ${segBtn('data-pb-mode', 'image', 'Image')}${segBtn('data-pb-mode', 'pc', 'Discord PC')}${segBtn('data-pb-mode', 'mobile', 'Discord mobile')}
@@ -447,7 +465,7 @@ export function mountProgBuilder(root, getEvents) {
             renderWarnings(eventsByDay);
             const canvas = await renderProgImage(browserEnv, { range: r, eventsByDay, options, featuredKey, overrides });
             if (token !== renderToken) return;
-            canvas.className = 'w-full h-auto block';
+            canvas.className = PREVIEW_IMAGE_CLASS;
             canvas.setAttribute('role', 'img');
             canvas.setAttribute('aria-label', `Aperçu : ${r.title}`);
             lastCanvas = canvas;

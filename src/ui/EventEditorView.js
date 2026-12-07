@@ -17,6 +17,7 @@ import { EventGenerator } from '../services/EventGenerator.js';
 import { validateRows } from '../services/DataValidator.js';
 import { addSkip, addMove, removeException } from '../services/OccurrenceExceptions.js';
 import { parseQuickAdd } from '../services/QuickAddParser.js';
+import { findLiveOccurrence, LIVE_MAX_HOURS } from '../services/LiveSession.js';
 import { api, apiUrl, ApiError } from '../services/ApiClient.js';
 import { getCurrentUser, hasRole } from '../services/DiscordAuth.js';
 import { escapeHtml } from '../utils/Html.js';
@@ -61,11 +62,52 @@ function occurrences(row) {
     try { return EventGenerator.generate(toSheet(row)); } catch { return []; }
 }
 
+/**
+ * Panneau « Séance en direct » : visible si une séance de l'événement est à ±12 h de maintenant,
+ * ou si elle est déjà démarrée. Démarrer = annonce Discord « C'est parti ! » + événement Discord
+ * « en cours » ; Terminer = la vraie durée est inscrite dans Durée réelle.
+ */
+function livePanel(row, input, btn) {
+    if (!row.id) return '';
+    const occ = occurrences(row);
+    const live = occ.find(i => i.isLive);
+    const hm = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (live) {
+        const mins = Math.max(0, Math.floor((Date.now() - new Date(live.liveStartedAt)) / 60000));
+        return `
+            <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 space-y-2">
+                <div class="text-xs font-bold text-emerald-200 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>En direct depuis ${hm(live.liveStartedAt)} (${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')})</div>
+                <button data-ee-live="end" class="${btn} w-full text-white bg-emerald-600 hover:bg-emerald-500">⏹ Terminer la séance</button>
+                <p class="text-3xs text-emerald-200/70">Inscrit la durée réelle (cumulée pour une série) et clôt l’événement Discord.</p>
+                <button data-ee-live="cancel" class="text-3xs text-slate-400 hover:text-slate-200 underline">Annuler le démarrage (démarré par erreur)</button>
+            </div>`;
+    }
+    const target = findLiveOccurrence(occ, new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19));
+    if (!target) return '';
+    return `
+        <div class="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 space-y-2">
+            <div class="text-xs font-bold text-rose-200">🔴 Séance de ${hm(target.start)}${target.episode || target.sub ? ` · ${escapeHtml(target.episode || target.sub)}` : ''}</div>
+            <textarea data-ee-live-message rows="2" maxlength="600" placeholder="Message en plus (facultatif) : « On lance dans 2 min, venez ! »" class="${input} resize-y"></textarea>
+            <label class="flex items-center gap-1.5 text-3xs text-rose-100/80"><input type="checkbox" data-ee-live-announce checked class="accent-rose-500">Annoncer « C’est parti ! » sur Discord (mentionne ceux qui suivent l’événement)</label>
+            <label class="flex items-center gap-1.5 text-3xs text-rose-100/80"><input type="checkbox" data-ee-live-role class="accent-rose-500">Mentionner aussi le rôle des membres</label>
+            <button data-ee-live="start" class="${btn} w-full text-white bg-rose-600 hover:bg-rose-500">▶ La séance commence</button>
+            <p class="text-3xs text-rose-200/70">Passe la séance « En cours » sur le site et dans l’onglet Événements de Discord, jusqu’à « Terminer » (${LIVE_MAX_HOURS} h max).</p>
+        </div>`;
+}
+
 /** "24/12/2026 21:30" -> { date: "2026-12-24", time: "21:30" } */
 function splitRaw(raw) {
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{1,2}):(\d{2}))?$/.exec(raw || '');
+    // Secondes tolérées ("09/12/2026 22:00:00", format d'export Google Sheets) : sans ça, une
+    // ligne importée s'ouvrait avec des dates vides, effacées à l'enregistrement.
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec((raw || '').trim());
     if (!m) return { date: '', time: '' };
     return { date: `${m[3]}-${m[2]}-${m[1]}`, time: m[4] ? `${m[4].padStart(2, '0')}:${m[5]}` : '' };
+}
+
+/** "2:00:00" (export Google Sheets) -> "02:00", accepté par le champ et l'API. */
+function normalizeDuration(raw) {
+    const m = /^(\d{1,3}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec((raw || '').trim());
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : (raw || '');
 }
 
 function joinRaw(date, time) {
@@ -560,7 +602,7 @@ export function mountEventEditor(root, { onPlanningChanged }) {
                         <label><span class="${label}">Heure de fin</span><input type="time" data-ee-field="end_time" class="${input}" value="${e.time}"></label>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <label><span class="${label}">Durée réelle (HH:MM)</span><input data-ee-field="duration_raw" placeholder="02:30" pattern="\\d{1,3}:\\d{2}" class="${input}" value="${escapeHtml(row.duration_raw || '')}"></label>
+                        <label><span class="${label}">Durée réelle (HH:MM)</span><input data-ee-field="duration_raw" placeholder="02:30" pattern="\\d{1,3}:\\d{2}" class="${input}" value="${escapeHtml(normalizeDuration(row.duration_raw))}"></label>
                         <label><span class="${label}">Responsable</span>
                             <select data-ee-field="owner" class="${input}" ${ownOnly ? 'disabled' : ''}>
                                 <option value="">—</option>
@@ -604,6 +646,7 @@ export function mountEventEditor(root, { onPlanningChanged }) {
                     <label class="block"><span class="${label}">Notes (commentaire libre)</span><textarea data-ee-field="notes" rows="3" class="${input} resize-y">${escapeHtml(row.notes || '')}</textarea></label>
                 </div>
                 <div class="space-y-3">
+                    ${canceled ? '' : livePanel(row, input, btn)}
                     <div data-ee-preview class="bg-black/20 rounded-xl p-3 border border-white/5"></div>
                     <div data-ee-report class="hidden bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 space-y-2">
                         <div class="text-xs font-bold text-amber-200">Reporter / déplacer une date</div>
@@ -1064,6 +1107,32 @@ export function mountEventEditor(root, { onPlanningChanged }) {
                 renderTemplatePicker();
                 toast(`Modèle « ${name} » enregistré`);
             } catch (err) { toast(err.message, 'err'); }
+            return;
+        }
+        const liveBtn = t.closest('[data-ee-live]');
+        if (liveBtn && editing?.id) {
+            const action = liveBtn.dataset.eeLive;
+            if (action === 'cancel' && !window.confirm('Annuler le démarrage ? (aucune durée ne sera enregistrée)')) return;
+            if (action === 'end' && !window.confirm('Terminer la séance maintenant ? La durée réelle sera enregistrée.')) return;
+            const body = { action };
+            if (action === 'start') {
+                body.message = root.querySelector('[data-ee-live-message]')?.value || '';
+                body.announce = Boolean(root.querySelector('[data-ee-live-announce]')?.checked);
+                body.pingRole = Boolean(root.querySelector('[data-ee-live-role]')?.checked);
+            }
+            run(async () => {
+                const r = await api(`/api/v1/editor/rows/${editing.id}/live`, { method: 'POST', json: body });
+                if (action === 'start') {
+                    const parts = ['Séance démarrée'];
+                    if (r.announced?.sent) parts.push('annonce postée sur Discord');
+                    else if (r.announced?.error) parts.push(`annonce non postée (${r.announced.error})`);
+                    if (r.discordEvent?.ok) parts.push('événement Discord en cours');
+                    toast(parts.join(' · '), r.announced?.error ? 'err' : undefined);
+                } else if (action === 'end') {
+                    toast(`Séance terminée : ${Math.floor(r.minutes / 60)}h${String(r.minutes % 60).padStart(2, '0')} enregistrées`);
+                } else toast('Démarrage annulé');
+                openForm(r.row);
+            });
             return;
         }
         if (t.closest('[data-ee-cancel-event]')) {

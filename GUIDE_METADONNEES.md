@@ -147,10 +147,20 @@ la ligne ou la colonne :
 |---|---|
 | `annulé` / `annule` | Marque l'événement comme annulé (tuile barrée/grisée, compté dans "Annulations & Reports") |
 | `reporté` / `reporte` | Idem annulé + compté séparément dans les "reports" |
-| `remplacé` | Le titre affiché devient automatiquement "Contre Soirée" |
+| `remplacé` | Le titre affiché devient automatiquement "Contre Soirée". Depuis la V3.4, le titre prévu à l'origine reste visible (fiche et badge 🔄), et ce qui suit `Remplacé par …` est affiché comme remplaçant : `Remplacé par PEAK`, `Remplacé par 2 épisodes de Fringe` |
 | `partenaire` | Le type affiché devient "Partenaire" |
 | `sanctuaire` | Le type affiché devient "Sanctuaire" |
 | `hebdo` | Force une expansion hebdomadaire (une occurrence chaque semaine entre `Date de début` et `Date de fin` ; sans `Date de fin`, seules les occurrences passées et celle de la semaine prochaine sont générées, pas de "Prévu" spéculatif sur des mois) — inutile de le préciser pour un `Type d'event` = `Soirée Série`, c'est automatique |
+
+### Conventions du tableur reconnues (V3.4)
+
+Une ligne par information, dans `Notes` ou `Tags` :
+
+| Ligne | Effet |
+|---|---|
+| `Ft. Helldwin, Sky et Clem` (aussi `Ft:`, `@participants:`, `@avec:`) | Liste des participants : affichée dans la fiche (cliquer un nom cherche ses autres séances), comptée dans « Participants fréquents » des statistiques, trouvable par la recherche. Séparateurs acceptés : `,` `;` `&` `+` `et`. Si la ligne contient aussi du texte libre (`Ft. Sky et Clem ont joué à Phogs`), elle reste en plus dans les notes. |
+| `100 685 € récoltés` (aussi `€ récolté(s)`, `€ collecté(s)`) | Montant caritatif : bloc 💚 dans la fiche, badge sur la tuile, total dans les statistiques (compté une seule fois pour un événement sur plusieurs jours). Plusieurs lignes = montants additionnés. |
+| `Au profit de Association Petits Princes` | Bénéficiaire affiché avec le montant. |
 
 ## 5. Épisodes datés explicites (pour détailler chaque diffusion)
 
@@ -171,6 +181,8 @@ de chaque diffusion, ajoutez une ligne par date dans `Tags` au format :
   (série ou non — par exemple un marathon "Hors Prog" avec plusieurs dates fonctionne
   aussi bien).
 - Une ligne = un événement généré ce jour-là. C'est prioritaire sur le mot-clé `hebdo`.
+- Pour une `Soirée Série`, **les numéros écrits font foi** : `S6 Ep 3 à 5` s'affiche « Épisodes 3-5 »
+  (le numéro de saison est ignoré). Sans numéro (`1re partie`, `Finale`), la numérotation automatique continue.
 
 ### Durées explicites par épisode (pour une série dont la durée varie trop pour une moyenne)
 
@@ -224,11 +236,23 @@ lignes pour vous, mais on peut aussi les saisir à la main dans `Tags` :
 - ⚠️ Le motif ne doit pas contenir de mot-clé spécial (annulé, reporté, hebdo, pause, reprise…) : ils
   s'appliqueraient à toute la série. L'éditeur les retire automatiquement.
 
+### Statut « En cours » et séance en direct
+
+- Une séance démarrée est « En cours » jusqu'à sa fin (début + `Durée Réelle`, ou `Date de fin`).
+- **Sans durée renseignée**, elle reste « En cours » 6 h au plus, puis passe « Terminé ».
+- Le bouton **La séance commence** de l'éditeur ajoute temporairement `@live:JJ/MM/AAAA HH:MM` (heure réelle de début) ;
+  **Terminer** retire cette ligne et remplit `Durée Réelle`. Ne pas l'écrire à la main.
+
 ## 7. Événement "Prévu" (sans date de début connue)
 
 Si `Date de début` est vide mais qu'une date `JJ/MM/AAAA` apparaît quelque part dans
 `Tags`/`Notes`, un événement `[PRÉVU] <titre>` est créé à cette date, marqué comme "planifié"
 dans les statistiques.
+
+Sans aucune date (ni colonne, ni notes) — typiquement les lignes orange `#prevu` en tête du
+tableur — la ligne n'apparaît pas au calendrier mais dans **Ciné & idées → 📌 À planifier**
+(V3.4), avec son type, ses tags et son lien `@tmdb:`. Dès qu'une date est saisie, elle quitte
+cette liste et rejoint le calendrier. Une ligne annulée/reportée n'y figure pas.
 
 ## 8. Points de vigilance
 

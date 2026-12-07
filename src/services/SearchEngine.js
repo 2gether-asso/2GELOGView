@@ -13,7 +13,12 @@ export class SearchEngine {
             event.sub || "", // Sous-épisode éventuel
             event.meta?.host || "", // Organisateur / Host s'il existe
             event.meta?.plateforme || "", // Plateforme de diffusion
-            ...(event.tags || [])
+            ...(event.tags || []),
+            // V3.4 : participants « Ft. », titre prévu d'une contre-soirée, bénéficiaire d'un don.
+            ...(event.participants || []),
+            event.originalTitle || "",
+            event.replacedBy || "",
+            event.beneficiary || ""
         ];
 
         // On assemble tout, supprime les espaces inutiles et passe en minuscules

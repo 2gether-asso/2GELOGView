@@ -29,6 +29,29 @@ const DURATION_RE = /^\d{1,3}:\d{2}$/;
 const LIMITS = { name: 200, type: 80, tags: 8000, notes: 8000 };
 export const STATUS_LINE_RE = /^\s*(annul[ée]e?s?|report[ée]e?s?)\s*\.?\s*$/gim;
 
+/**
+ * Google Sheets exporte "09/12/2026 22:00:00" et "2:00:00" (avec secondes, parfois ".000") : on
+ * ramène au format de l'éditeur "09/12/2026 22:00" / "2:00". Sans ça, l'éditeur affichait des
+ * dates VIDES pour toute ligne importée (et les effaçait à l'enregistrement), et refusait la durée.
+ * Les secondes du tableur sont toujours à 0 : rien n'est perdu.
+ */
+export function normalizeDateRaw(raw) {
+    const s = String(raw ?? '').trim();
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec(s);
+    if (!m) return s;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(m[1])}/${pad(m[2])}/${m[3]}${m[4] !== undefined ? ` ${pad(m[4])}:${m[5]}` : ''}`;
+}
+
+export function normalizeDurationRaw(raw) {
+    const s = String(raw ?? '').trim();
+    const m = /^(\d{1,3}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(s);
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : s;
+}
+
+/** En-têtes sans intérêt du tableur : colonnes sans nom (PapaParse les nomme "_1"...), "Column 7". */
+const JUNK_HEADER_RE = /^(_\d+|Column \d+)$/i;
+
 /** Ligne de base -> objet au format tableur (celui que PapaParse produisait côté site). */
 export function rowToSheet(row) {
     const out = { ...(row.extra || {}) };
@@ -40,8 +63,11 @@ export function rowToSheet(row) {
 export function sheetToRow(obj) {
     const row = { extra: {} };
     for (const key of COLUMN_ORDER) row[key] = String(obj[COLUMNS[key]] ?? '').trim();
+    row.start_raw = normalizeDateRaw(row.start_raw);
+    row.end_raw = normalizeDateRaw(row.end_raw);
+    row.duration_raw = normalizeDurationRaw(row.duration_raw);
     for (const [header, value] of Object.entries(obj)) {
-        if (!header || KNOWN_HEADERS.has(header)) continue;
+        if (!header || KNOWN_HEADERS.has(header) || JUNK_HEADER_RE.test(header)) continue;
         if (value !== undefined && value !== null && String(value).trim() !== '') row.extra[header] = String(value);
     }
     return row;
@@ -84,6 +110,9 @@ export function validateRowInput(body) {
         row[key] = key === 'tags' || key === 'notes' ? value.replace(/\r\n/g, '\n').trim() : value.trim();
     }
     if (!row.name) return { error: 'Le titre est obligatoire.' };
+    row.start_raw = normalizeDateRaw(row.start_raw);
+    row.end_raw = normalizeDateRaw(row.end_raw);
+    row.duration_raw = normalizeDurationRaw(row.duration_raw);
     for (const [key, max] of Object.entries(LIMITS)) {
         if (row[key].length > max) return { error: `Champ « ${COLUMNS[key]} » trop long (${max} caractères max).` };
     }

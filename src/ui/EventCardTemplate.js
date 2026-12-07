@@ -4,6 +4,22 @@ import { ReminderService } from '../services/ReminderService.js';
 import { Icons } from './Icons.js';
 import { hasHighlights, getHighlightItems } from './HighlightsView.js';
 import { getCachedImageUrl } from '../services/TMDBService.js';
+import { formatEuros } from '../parsers/SheetConventions.js';
+
+/**
+ * Badges issus des conventions du Google Sheet (V3.4) : séance remplacée (« Remplacé par … »
+ * sur une Contre Soirée) et événement caritatif (« € récoltés »). Discrets, une seule ligne.
+ */
+function renderSheetBadges(e) {
+    let out = '';
+    if (e.replacedBy) {
+        out += `<span class="text-xxs font-semibold text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded border border-sky-500/20" title="Prévu : ${escapeHtml(e.originalTitle || '')}">🔄 ${escapeHtml(e.replacedBy)}</span>`;
+    }
+    if (e.raised) {
+        out += `<span class="text-xxs font-semibold text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20" title="${escapeHtml(e.beneficiary ? `Au profit de ${e.beneficiary}` : 'Événement caritatif')}">💚 ${escapeHtml(formatEuros(e.raised))}</span>`;
+    }
+    return out;
+}
 
 /**
  * Image affichée pour un événement, dans l'ordre de priorité voulu (V2.7) : @image propre à
@@ -91,6 +107,9 @@ export function getOvernightSuffix(e) {
  */
 export function isGenuinelyLive(e) {
     if (e.progressStatus !== "En Cours") return false;
+    // Démarrée par un organisateur (bouton « La séance commence », voir LiveSession.js) : en direct
+    // tant qu'elle n'est pas terminée, même si elle commence en avance ou déborde.
+    if (e.isLive) return true;
     if (e.end && !e.endIsEstimate) return true;
     return (new Date() - new Date(e.start)) <= CONFIG.LIVE_GRACE_HOURS * 3600000;
 }
@@ -297,6 +316,7 @@ export function renderEventCard(e, readableDate = null, view = '') {
                     ${renderReminderBadge(e)}
                     ${renderHighlightBadge(e)}
                     ${renderRedifBadge(e)}
+                    ${renderSheetBadges(e)}
                     ${detailsEpisode ? `<span class="inline-flex items-center gap-1 text-xxs font-medium text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">${Icons.tv('w-3 h-3 shrink-0')}${detailsEpisode}</span>` : ''}
                     ${location ? `<span class="inline-flex items-center gap-1 text-xxs font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">${Icons.mapPin('w-3 h-3 shrink-0')}${location}</span>` : ''}
                 </div>

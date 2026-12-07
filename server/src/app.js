@@ -14,6 +14,7 @@ import { createProgService } from './services/prog.js';
 import { createAnnouncementService } from './services/announcements.js';
 import { createDiscordEventsService } from './services/discordEvents.js';
 import { createLiveService } from './services/live.js';
+import { createCommunityService } from './services/community.js';
 
 /**
  * Construit l'application (sans l'écouter) : utilisé par index.js et par les tests.
@@ -52,6 +53,7 @@ export async function buildApp({ db, env, fetchImpl = fetch, logger = true, cook
     const announcements = createAnnouncementService({ db, env, discord, log: app.log });
     const discordEvents = createDiscordEventsService({ db, env, planning, discord, log: app.log });
     const live = createLiveService({ log: app.log });
+    const community = createCommunityService({ db, fetchImpl });
 
     // Réactions aux changements du planning : annonces Discord, temps réel, posts "auto".
     let autoUpdateTimer = null;
@@ -68,8 +70,8 @@ export async function buildApp({ db, env, fetchImpl = fetch, logger = true, cook
     app.addHook('onClose', async () => { clearTimeout(autoUpdateTimer); live.close(); });
 
     await authPlugin(app, { db, env, discord, audit });
-    await registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, audit, fetchImpl });
+    await registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, audit, fetchImpl });
 
-    app.decorate('services', { planning, tmdb, reminders, prog, discord, announcements, discordEvents, live });
+    app.decorate('services', { planning, tmdb, reminders, prog, discord, announcements, discordEvents, live, community });
     return app;
 }

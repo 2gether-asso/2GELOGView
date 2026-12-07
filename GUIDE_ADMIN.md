@@ -67,6 +67,18 @@ Des badges indiquent sur chaque ligne : brouillon / publication prévue, avancem
 
 Si la **validation des modifications** est activée, l'enregistrement d'un rédacteur part en demande : il est appliqué quand un admin le valide (Tableau de bord). Les actions groupées et la copie de semaine sont alors réservées aux admins.
 
+### Séance en direct : « La séance commence » / « Terminer »
+
+Quand une séance de l'événement est prévue à 12 h près, un encadré rouge apparaît en haut à droite du formulaire.
+
+| Bouton | Effet |
+|--------|-------|
+| **▶ La séance commence** | La séance passe **En cours** sur le site (même si elle démarre en avance) et dans l'onglet Événements de Discord. Si « Annoncer » est coché, un message **« 🔴 C'est parti ! »** est posté (salon `DISCORD_LIVE_WEBHOOK_URL`, sinon salon d'annonces) avec le message facultatif, le lien `@salon` et la mention des membres qui suivent l'événement. Option : mentionner aussi le rôle des membres. |
+| **⏹ Terminer la séance** | Inscrit la **vraie durée** dans « Durée réelle » (ajoutée au cumul pour une série) et clôt l'événement Discord. Plus besoin de chronométrer à la main. |
+| **Annuler le démarrage** | En cas de clic par erreur : rien n'est enregistré. |
+
+Techniquement, l'heure de début réelle est notée dans les Tags (`@live:09/12/2026 22:07`) le temps de la séance. Une séance oubliée n'est plus « en cours » au bout de 12 h.
+
 ## 4. Prog Builder (Espace Admin → Prog Builder)
 
 Il compose l'image du programme à partir du planning, avec un aperçu en direct.
@@ -117,6 +129,18 @@ Le **post automatique du lundi** (9h) utilise le préréglage par défaut, ou ce
 - Un anniversaire peut être lié à un ID Discord : le membre pourra alors le modifier lui-même.
 - Les membres connectés gèrent le leur depuis le menu compte.
 
+## 6 bis. Ciné & idées (bouton « Ciné & idées » du site)
+
+Trois blocs, visibles par tous :
+
+- **📌 À planifier** : les lignes du planning sans aucune date (voir GUIDE_METADONNEES.md §7). Rien à gérer ici : saisir une date dans l'éditeur suffit à la faire passer au calendrier.
+- **🍿 Ciné-choix** : l'historique des votes du mercredi (anciens onglets « S.Ciné Choix 2024 → 2027 »), année par année. Une semaine est un **vote** (plusieurs films ; le film retenu, déduit de la semaine suivante, est coché), un **film diffusé** ou une **note** (Pas de Diffusion, Trêve…). Les **rédacteurs** ajoutent/corrigent une semaine depuis le formulaire en bas du bloc (un film par ligne ; type automatique) ; les **admins** peuvent supprimer une semaine.
+- **💡 Boîte à idées** : films, jeux et séries proposés. Un membre **connecté** propose une idée (elle reste « En attente de validation », visible de lui seul, jusqu'à ce qu'un admin la passe « Ouverte aux votes ») et vote (♥, un vote par idée, re-cliquer retire le vote). Les idées d'un rédacteur/admin sont publiées directement. Les **admins** changent le statut (Ouverte / Réalisée / Écartée — une idée écartée ne peut pas être reproposée) ou suppriment.
+
+Import depuis le Google Sheet (**Membres & rôles → Imports**) :
+- **Importer les Ciné-choix** : relit les 4 onglets ; une semaine du tableur remplace celle de même date dans la base (ré-importer ne crée pas de doublon).
+- **Importer la Boîte à idées** : n'ajoute que les idées absentes ; statuts, votes et idées écartées sont conservés.
+
 ## 7. Rappels & pings Discord
 
 - Sans compte, les rappels restent des **notifications navigateur**, qui ne fonctionnent que site ouvert.
@@ -130,6 +154,8 @@ Le **post automatique du lundi** (9h) utilise le préréglage par défaut, ou ce
   - **Validation des modifications** (voir §3).
   - **Checklist type** : proposée à chaque nouvel événement.
   - **Événements Discord** : si le bot est configuré sur le serveur, chaque session des prochains jours est créée dans l'onglet « Événements » du serveur Discord et tenue à jour (synchro toutes les 10 min, ou **Synchroniser maintenant**).
+    - **Tester la configuration du bot** vérifie pas à pas le jeton, la présence du bot sur le serveur et ses permissions, et dit quoi corriger (avec le lien d'invitation si besoin). La dernière erreur de synchro est affichée sous le bouton.
+    - Le bot a besoin des permissions **Créer des événements** et **Gérer les événements**. Un événement supprimé à la main dans Discord est recréé au passage suivant.
 - **Rôles** : liste des comptes connus, avec un menu déroulant par rôle. On ne peut pas se rétrograder soi-même.
 - **Permissions** (sous chaque rédacteur) : limiter aux types d'événements cochés, et/ou aux seuls événements dont il ou elle est responsable. Un rédacteur limité devient automatiquement responsable de ce qu'il crée.
 - **Donner un rôle par ID Discord** : fonctionne même pour quelqu'un qui ne s'est jamais connecté.

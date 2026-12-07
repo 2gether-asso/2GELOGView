@@ -1,4 +1,5 @@
 import { DateUtils } from '../utils/DateUtils.js';
+import { parseNames, parseFtLine, parseRaisedLine, parseBeneficiaryLine } from './SheetConventions.js';
 
 // Retire les diacritiques (accents) d'une chaine : "episode" et "épisode" deviennent identiques.
 // Regex sur la plage Unicode des marques diacritiques combinantes (U+0300-U+036F).
@@ -10,7 +11,12 @@ function stripAccents(str) {
 // plusieurs valeurs (ex: plusieurs clips YouTube ou captures d'écran pour un même événement,
 // voir @clip/@screen dans GUIDE_METADONNEES.md) - au lieu du comportement par défaut où la
 // dernière occurrence écrase silencieusement les précédentes.
+const KEY_ALIASES = { platforme: "plateforme", platform: "plateforme" };
+
 const REPEATABLE_META_KEYS = new Set(["clip", "short", "screen"]);
+
+// "@ft:Helldwin, Sky" / "@participants:..." : même effet qu'une ligne "Ft. Helldwin, Sky".
+const PARTICIPANT_META_KEYS = new Set(["ft", "participants", "avec"]);
 
 export class MetadataParser {
     /**
@@ -25,8 +31,17 @@ export class MetadataParser {
         const tagSet = new Set();
         const meta = {};
         const linesContent = [];
+        // V3.4 (voir SheetConventions.js) : participants "Ft. ...", montant "… € récoltés",
+        // bénéficiaire "au profit de …" - hors de `meta` pour ne rien changer à son contenu.
+        const participants = [];
+        const addParticipants = (names) => names.forEach(n => {
+            if (!participants.some(p => p.toLowerCase() === n.toLowerCase())) participants.push(n);
+        });
+        let raised = null;
+        let beneficiary = null;
+        const result = () => ({ tags: [...tagSet], meta, content: linesContent.join("\n").trim(), participants, raised, beneficiary });
 
-        if (!text) return { tags: [], meta, content: "" };
+        if (!text) return result();
 
         text.split("\n").forEach(line => {
             const trimmedLine = line.trim();
@@ -50,9 +65,13 @@ export class MetadataParser {
                 if (parts.length >= 2) {
                     // Les accents sont retirés de la clé ("@Épisode" -> "episode") pour que
                     // @episode et @épisode pointent tous les deux vers la même métadonnée.
-                    const key = stripAccents(parts[0].trim().toLowerCase());
+                    const rawKey = stripAccents(parts[0].trim().toLowerCase());
+                    // Fautes de frappe / variantes vues dans le tableur ("@platforme").
+                    const key = KEY_ALIASES[rawKey] || rawKey;
                     const value = parts.slice(1).join(":").trim();
-                    if (REPEATABLE_META_KEYS.has(key)) {
+                    if (PARTICIPANT_META_KEYS.has(key)) {
+                        addParticipants(parseNames(value));
+                    } else if (REPEATABLE_META_KEYS.has(key)) {
                         if (!Array.isArray(meta[key])) meta[key] = [];
                         meta[key].push(value);
                     } else {
@@ -78,14 +97,23 @@ export class MetadataParser {
             // (pas juste celle de l'occurrence affichée) dans "Notes complémentaires".
             if (DateUtils.isEpisodeLine(trimmedLine)) return;
 
+            // 5. Conventions du tableur (V3.4) : affichées dans des blocs dédiés de la modale.
+            const amount = parseRaisedLine(trimmedLine);
+            if (amount !== null) { raised = (raised || 0) + amount; return; }
+            const forWho = parseBeneficiaryLine(trimmedLine);
+            if (forWho) { beneficiary = beneficiary ? `${beneficiary}, ${forWho}` : forWho; return; }
+            const ft = parseFtLine(trimmedLine);
+            if (ft) {
+                addParticipants(ft.names);
+                // "Ft. A, B" seul : la liste est affichée en chips, la ligne est retirée. Avec un
+                // texte avant ("ARC Raiders ft. A, B"), la ligne reste dans les notes.
+                if (!ft.prefix && !ft.extra) return;
+            }
+
             // Si ce n'est ni un tag, ni une méta, ni un épisode daté, c'est du texte libre
             linesContent.push(line);
         });
 
-        return {
-            tags: [...tagSet],
-            meta,
-            content: linesContent.join("\n").trim()
-        };
+        return result();
     }
 }

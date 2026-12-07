@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Copies exactes des exports CSV de Google Sheets (lignes CRLF, retours à la ligne LF dans
+# les cellules) : jamais converties, sinon les tests anti-régression ne lisent plus les mêmes octets.
+server/test/fixtures/*.csv -text

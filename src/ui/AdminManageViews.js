@@ -187,7 +187,10 @@ export function mountMembersAdmin(root, { onPlanningChanged, onSelfChanged } = {
                     <div class="flex items-center gap-2 flex-wrap">
                         <button data-discord-sync class="${btn} !py-1 text-slate-200 bg-white/10 hover:bg-white/15">Synchroniser maintenant</button>
                         <span class="text-3xs text-slate-500">${de.synced} événement(s) synchronisé(s)${de.lastRun ? ` · dernière synchro ${new Date(de.lastRun.at).toLocaleString('fr-FR')}${de.lastRun.errors ? ` · ⚠️ ${de.lastRun.errors} erreur(s)` : ''}` : ''}</span>
-                    </div>` : '<p class="text-3xs text-slate-500">Bot non configuré sur le serveur (DISCORD_BOT_TOKEN et DISCORD_GUILD_ID, permission « Gérer les événements »).</p>'}
+                    </div>
+                    ${de.lastRun?.lastError ? `<p class="text-3xs text-rose-300 break-words">Dernière erreur : ${escapeHtml(de.lastRun.lastError)}</p>` : ''}` : '<p class="text-3xs text-slate-500">Bot non configuré sur le serveur (DISCORD_BOT_TOKEN et DISCORD_GUILD_ID, permissions « Créer des événements » et « Gérer les événements »).</p>'}
+                <button data-discord-diagnose class="${btn} !py-1 text-slate-200 bg-white/10 hover:bg-white/15">Tester la configuration du bot</button>
+                <div data-discord-diagnose-out class="space-y-1"></div>
                 <p class="text-3xs text-slate-500">${settings.announceConfigured ? '📣 Annonces automatiques des changements : actives.' : '📣 Annonces automatiques : aucun webhook configuré (DISCORD_ANNOUNCE_WEBHOOK_URL).'}</p>
             </div>
         `);
@@ -223,8 +226,11 @@ export function mountMembersAdmin(root, { onPlanningChanged, onSelfChanged } = {
                     <div class="flex flex-wrap gap-2">
                         <button data-import="planning" class="${btn} text-amber-200 bg-amber-500/15 hover:bg-amber-500/25">Importer le planning</button>
                         <button data-import="birthdays" class="${btn} text-slate-200 bg-white/10 hover:bg-white/15">Importer les anniversaires</button>
+                        <button data-import="cine" class="${btn} text-slate-200 bg-white/10 hover:bg-white/15">Importer les Ciné-choix</button>
+                        <button data-import="ideas" class="${btn} text-slate-200 bg-white/10 hover:bg-white/15">Importer la Boîte à idées</button>
                     </div>
                     <p class="text-3xs text-slate-500">⚠️ Importer le planning <b>remplace tous les événements</b> de la base par le contenu actuel du Google Sheet. À faire une fois, au moment de la bascule.</p>
+                    <p class="text-3xs text-slate-500">Ciné-choix : les semaines du tableur (onglets « S.Ciné Choix 2024 → 2027 ») remplacent celles de mêmes dates. Boîte à idées : seules les idées absentes sont ajoutées (statuts et votes conservés).</p>
                 `)}
                 ${panel('Journal des dernières actions', audit.length === 0 ? '<div class="text-xs text-slate-500 italic">Rien pour l’instant.</div>' : `
                     <div class="space-y-0.5 max-h-72 overflow-y-auto custom-scroll text-3xs">${audit.map(a => `
@@ -281,12 +287,27 @@ export function mountMembersAdmin(root, { onPlanningChanged, onSelfChanged } = {
             saveSettings({ checklistDefault: lines }, 'Checklist type enregistrée');
             return;
         }
+        const diagBtn = e.target.closest('[data-discord-diagnose]');
+        if (diagBtn) {
+            diagBtn.disabled = true;
+            const out = root.querySelector('[data-discord-diagnose-out]');
+            out.innerHTML = '<p class="text-3xs text-slate-500">Test en cours…</p>';
+            try {
+                const d = await api('/api/v1/admin/discord-events/diagnose', { timeout: 60000 });
+                out.innerHTML = d.steps.map(st => `<p class="text-3xs ${st.ok ? 'text-emerald-300' : 'text-rose-300'} break-words">${st.ok ? '✅' : '❌'} <b>${escapeHtml(st.label)}</b>${st.detail ? ` : ${escapeHtml(st.detail)}` : ''}</p>`).join('')
+                    + (d.ok ? '<p class="text-3xs text-emerald-300">Tout est prêt : cochez l’option puis « Synchroniser maintenant ».</p>' : '');
+            } catch (err) { out.innerHTML = ''; fail(err); }
+            diagBtn.disabled = false;
+            return;
+        }
         const syncBtn = e.target.closest('[data-discord-sync]');
         if (syncBtn) {
             syncBtn.disabled = true;
             try {
                 const r = await api('/api/v1/admin/discord-events/sync', { method: 'POST', json: {}, timeout: 60000 });
-                showToast(r.skipped ? "Synchro ignorée : activez d’abord l’option (ou bot non configuré)." : `Discord : ${r.created} créé(s), ${r.updated} mis à jour, ${r.deleted} supprimé(s)`);
+                if (r.skipped) showToast(`Synchro ignorée : ${escapeHtml(r.reason || 'option désactivée ou bot non configuré')}`);
+                else if (r.errors) fail(new ApiError(500, `${r.errors} erreur(s) : ${r.lastError || 'voir les logs'}`));
+                else showToast(`Discord : ${r.created} créé(s), ${r.updated} mis à jour, ${r.deleted} supprimé(s)${r.pending ? ' · la suite au prochain passage (10 min)' : ''}`);
                 draw();
             } catch (err) { fail(err); syncBtn.disabled = false; }
             return;
@@ -298,8 +319,9 @@ export function mountMembersAdmin(root, { onPlanningChanged, onSelfChanged } = {
         imp.disabled = true;
         try {
             const res = await api(`/api/v1/admin/import/${imp.dataset.import}`, { method: 'POST', timeout: 60000 });
-            showToast(`${res.imported} ligne(s) importée(s)`, { icon: Icons.checkCircle('w-3.5 h-3.5 shrink-0 text-emerald-300') });
+            showToast(res.added !== undefined ? `${res.added} idée(s) ajoutée(s) sur ${res.read} lue(s)` : `${res.imported} ligne(s) importée(s)`, { icon: Icons.checkCircle('w-3.5 h-3.5 shrink-0 text-emerald-300') });
             if (isPlanning) onPlanningChanged?.();
+            if (!isPlanning && imp.dataset.import !== 'birthdays') window.dispatchEvent(new CustomEvent('community:changed'));
             draw();
         } catch (err) { fail(err); imp.disabled = false; }
     });

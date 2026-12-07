@@ -5,9 +5,17 @@ export const CONFIG = {
     // (déjà constaté) d'en oublier un et de se retrouver avec un titre/badge en retard sur ce que
     // le code fait réellement depuis un moment. Les entrées PLUS ANCIENNES de l'historique restent
     // des chaînes figées (ce sont des versions passées, elles ne doivent plus bouger).
-    APP_VERSION: "V3.3",
+    APP_VERSION: "V3.4",
 
     CSV_URL: "https://docs.google.com/spreadsheets/d/e/2PACX-1vSVu8Z5ZxyDpRVG3eFFLuWH_iWKZyKuLWKvW617wBfAMT6no6UVah6HSqlhM8LDKjheEc4EBfSXgooM/pub?gid=0&single=true&output=csv",
+
+    // Autres onglets du même tableur (V3.4), importables dans l'API depuis le Mode Admin :
+    // historique hebdo des « S.Ciné Choix AAAA » et « Boîte à idées » (voir community.js).
+    CINE_CHOICE_GIDS: { 2024: 882131118, 2025: 852435843, 2026: 1452647891, 2027: 615108779 },
+    IDEAS_GID: 832595433,
+    sheetTabUrl(gid) {
+        return this.CSV_URL.replace(/gid=\d+/, `gid=${gid}`);
+    },
 
     // Tableur séparé (V2.3) listant les anniversaires des membres communiqués volontairement
     // (colonne "Affiché sur le log" = filtre opt-in, voir BirthdayService.js) - distinct du

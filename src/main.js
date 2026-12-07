@@ -9,6 +9,8 @@ import { renderSearchResults } from './ui/SearchResultsView.js';
 import { renderTimeline } from './ui/TimelineView.js';
 import { renderTodayView } from './ui/TodayView.js';
 import { renderYearView } from './ui/YearView.js';
+import { createCommunityView } from './ui/CommunityView.js';
+import { formatEuros } from './parsers/SheetConventions.js';
 import { fetchBirthdays } from './services/BirthdayService.js';
 import { fetchCurrentPoll, submitVote, getMyVote } from './services/PollService.js';
 import { renderPoll } from './ui/PollView.js';
@@ -113,6 +115,9 @@ let mapRadiusFilter = null;
 // n'empêche de vouloir garder la Frise sur 2025 en cours de consultation, pendant qu'on
 // parcourt l'Année sur une autre période.
 let yearViewYear = new Date().getFullYear();
+// Vue « Ciné & idées » (V3.4, voir CommunityView.js) et lignes « à planifier » qu'elle affiche.
+let unscheduledList = [];
+let communityView = null;
 // Sens d'affichage et année affichée de la vue Frise, modifiables via leurs propres contrôles
 // (voir TimelineView.js data-timeline-order-toggle / data-timeline-year) - indépendants du
 // reste des filtres.
@@ -131,7 +136,7 @@ let searchResultsSortOrder = localStorage.getItem('ui:searchSortOrder') === 'des
 // (liste verticale, scroll naturel) est un bien meilleur point d'entrée par défaut - inline plutôt
 // que via isMobileWidth() (définie plus bas dans le fichier, pas encore accessible ici vu l'ordre
 // d'exécution des `let`/`const` de haut en bas).
-let currentViewMode = window.matchMedia('(max-width: 639px)').matches ? 'timeline' : 'calendar'; // 'calendar' | 'timeline' | 'map' | 'today'
+let currentViewMode = window.matchMedia('(max-width: 639px)').matches ? 'timeline' : 'calendar'; // 'calendar' | 'timeline' | 'map' | 'today' | 'year' | 'community'
 // Dernière vue principale réellement affichée (voir updateUIState) : sert uniquement à savoir
 // si la vue affichée à CET appel diffère du précédent, pour ne jouer l'animation .view-fade-in
 // (V2.2, voir index.html) que lors d'une vraie bascule de vue, pas à chaque filtre/recherche.
@@ -289,6 +294,16 @@ function renderDashboardStats(events) {
                 <span class="text-slate-500 font-bold shrink-0">${formatMinutes(minutes)}</span>
             </div>
         `).join('');
+
+    // Participants (« Ft. … ») et caritatif (V3.4) : masqués s'il n'y a rien cette année.
+    const topParticipants = topN(stats.byParticipant, 6);
+    document.getElementById('stat-participants-panel').classList.toggle('hidden', topParticipants.length === 0);
+    document.getElementById('stat-participants-container').innerHTML = topParticipants.map(([name, n]) => `
+        <button type="button" data-participant-search="${escapeHtml(name)}" class="text-xxs text-slate-300 capitalize bg-white/5 hover:bg-white/10 border border-white/10 rounded-full px-2 py-0.5" title="${n} séance${n > 1 ? 's' : ''} — voir lesquelles">${escapeHtml(name)} <span class="text-slate-500 font-bold">${n}</span></button>
+    `).join('');
+    const charityPanel = document.getElementById('stat-charity-panel');
+    charityPanel.classList.toggle('hidden', stats.charity.total === 0);
+    charityPanel.innerHTML = stats.charity.total === 0 ? '' : `💚 <b class="text-emerald-300">${escapeHtml(formatEuros(stats.charity.total))}</b> récoltés lors des événements caritatifs suivis (${stats.charity.events.length})`;
 }
 
 function updateTagsFilterBar(events) {
@@ -912,7 +927,8 @@ function applyViewButtonStyles() {
     const mapBtn = document.getElementById('btn-toggle-map');
     const todayBtn = document.getElementById('btn-goto-today');
     const yearBtn = document.getElementById('btn-toggle-year');
-    [[timelineBtn, 'timeline'], [mapBtn, 'map'], [todayBtn, 'today'], [yearBtn, 'year']].forEach(([btn, mode]) => {
+    const communityBtn = document.getElementById('btn-toggle-community');
+    [[timelineBtn, 'timeline'], [mapBtn, 'map'], [todayBtn, 'today'], [yearBtn, 'year'], [communityBtn, 'community']].forEach(([btn, mode]) => {
         const active = currentViewMode === mode;
         btn.classList.toggle('bg-indigo-500/10', active);
         btn.classList.toggle('border-indigo-500/20', active);
@@ -1108,6 +1124,7 @@ function updateUIState() {
     const mapEl = document.getElementById('map-view');
     const todayEl = document.getElementById('today-view');
     const yearEl = document.getElementById('year-view');
+    const communityEl = document.getElementById('community-view');
     const isSearching = currentSearchQuery.trim().length > 0;
 
     // Six vues mutuellement exclusives sur la même sélection filtrée : la recherche prime
@@ -1119,6 +1136,7 @@ function updateUIState() {
     mapEl.classList.add('hidden');
     todayEl.classList.add('hidden');
     yearEl.classList.add('hidden');
+    communityEl.classList.add('hidden');
 
     if (isSearching) {
         filtered = SearchEngine.search(filtered, { query: currentSearchQuery });
@@ -1159,6 +1177,9 @@ function updateUIState() {
         // la vue Année doit refléter les filtres/la recherche actifs, pas rester une photo figée
         // de tout le dépôt.
         renderYearView(yearEl, filtered, yearViewYear);
+    } else if (currentViewMode === 'community') {
+        communityEl.classList.remove('hidden');
+        communityView?.render();
     } else {
         calendarEl.classList.remove('hidden');
         CalendarView.sync(calendarInstance, filtered);
@@ -1171,6 +1192,7 @@ function updateUIState() {
         : currentViewMode === 'map' ? 'map-view'
         : currentViewMode === 'today' ? 'today-view'
         : currentViewMode === 'year' ? 'year-view'
+        : currentViewMode === 'community' ? 'community-view'
         : 'calendar';
     if (activePaneId !== lastVisiblePaneId) {
         const activePaneEl = document.getElementById(activePaneId);
@@ -3866,6 +3888,8 @@ function applyLoadedRows(rawRows) {
         const instances = EventGenerator.generate(row);
         instances.forEach(inst => repo.add(inst));
     });
+    // « À planifier » (V3.4) : lignes sans date, qui ne génèrent aucune occurrence.
+    unscheduledList = rawRows.map(row => EventGenerator.unscheduled(row)).filter(Boolean);
     computeAndMarkNewEvents(repo.getAll());
 
     updateTagsFilterBar(repo.getAll());
@@ -4325,6 +4349,29 @@ async function initApp() {
             currentSearchQuery = `#${tag}`;
             updateUIState();
         }, () => updateUIState(), (host) => openOrganizerProfile(host), () => repo.getAll());
+        // Participant « Ft. » cliqué dans la modale (V3.4) : recherche libre sur son pseudo
+        // (les participants font partie de l'index de recherche, voir SearchEngine).
+        const runSearch = (q) => {
+            document.getElementById('recherche').value = q;
+            document.getElementById('btn-clear-search').classList.remove('hidden');
+            document.getElementById('search-icon').classList.add('hidden');
+            currentSearchQuery = q;
+            updateUIState();
+        };
+        ModalView.setSearchHandler(runSearch);
+        document.getElementById('stat-participants-container').addEventListener('click', (e) => {
+            const chip = e.target.closest('[data-participant-search]');
+            if (chip) runSearch(chip.dataset.participantSearch);
+        });
+        communityView = createCommunityView(document.getElementById('community-view'), {
+            getUnscheduled: () => unscheduledList,
+            onSearch: runSearch
+        });
+        document.getElementById('btn-toggle-community').addEventListener('click', () => {
+            currentViewMode = currentViewMode === 'community' ? 'calendar' : 'community';
+            applyViewButtonStyles();
+            updateUIState();
+        });
 
         // Visionneuse plein écran des Highlights (V2.6.1, voir HighlightsView.js) : un seul
         // écouteur délégué sur `document`, posé une fois ici plutôt que par chaque vue qui

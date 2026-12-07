@@ -4,7 +4,12 @@ import QRCode from 'qrcode';
 import { CONFIG } from '../../src/config.js';
 import { requireRole, publicUser, ROLES } from './auth.js';
 import { createSettings } from './settings.js';
-import { validateRowInput, rowDto, shiftRaw, stripStatusLines } from './services/planning.js';
+import { validateRowInput, rowDto, shiftRaw, stripStatusLines, rowInstances } from './services/planning.js';
+import { parseLive, setLive, removeLive, minutesToDuration } from '../../src/services/LiveSession.js';
+import { validateCineWeek, validateIdea } from './services/community.js';
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const frDateTime = (d) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
 const MONTHS_FR = {
     janvier: 1, février: 2, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7,
@@ -38,7 +43,7 @@ export function rowAllowed(user, row) {
     return true;
 }
 
-export async function registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, audit, fetchImpl }) {
+export async function registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, audit, fetchImpl }) {
     const editor = { preHandler: requireRole('editor') };
     const admin = { preHandler: requireRole('admin') };
     const member = { preHandler: requireRole('member') };
@@ -192,6 +197,22 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         return pollView(pollId, request.user);
     });
 
+    // ------------------------------------------------------------------ ciné-choix & boîte à idées (V3.4)
+    app.get('/api/v1/cine', async () => community.cineWeeks());
+    app.get('/api/v1/ideas', async (request) => community.ideas({ user: request.user }));
+
+    app.post('/api/v1/ideas', { ...member, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+        const { idea, error } = validateIdea({ ...request.body, status: undefined });
+        if (error) return reply.code(400).send({ error });
+        const result = await community.proposeIdea(idea, request.user);
+        await audit(request.user.discord_id, 'idea.propose', String(result.id), { ...idea, status: result.status });
+        return reply.code(201).send(result);
+    });
+
+    app.post('/api/v1/ideas/:id/vote', { ...member, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request) => (
+        community.voteIdea(parseInt(request.params.id, 10), request.user.discord_id)
+    ));
+
     // ------------------------------------------------------------------ TMDB
     app.post('/api/v1/tmdb', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
         if (!tmdb.configured) return reply.code(503).send({ error: 'TMDB non configuré.' });
@@ -284,6 +305,61 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         if (!before || before.deleted_at) return reply.code(404).send({ error: 'Événement introuvable.' });
         if (!rowAllowed(request.user, before)) return reply.code(403).send({ error: 'Cet événement est hors de vos permissions.' });
         return rowDto(await planning.setChecklist(id, request.body?.checklist, request.user.discord_id));
+    });
+
+    // Séance en direct : « Démarrer » (annonce Discord + événement Discord « en cours »), « Terminer »
+    // (inscrit la vraie durée dans Durée Réelle), « Annuler le démarrage ». Opérationnel : pas de
+    // passage par la validation des modifications.
+    app.post('/api/v1/editor/rows/:id/live', editor, async (request, reply) => {
+        const id = parseInt(request.params.id, 10);
+        const before = await planning.getRow(id);
+        if (!before || before.deleted_at) return reply.code(404).send({ error: 'Événement introuvable.' });
+        if (!rowAllowed(request.user, before)) return reply.code(403).send({ error: 'Cet événement est hors de vos permissions.' });
+        const b = request.body || {};
+        const actor = request.user.discord_id;
+        const now = new Date();
+        const save = (changes) => planning.updateRow(id, { ...before, ...changes }, actor, { announce: false });
+
+        if (b.action === 'start') {
+            const tags = setLive(before.tags, now);
+            const inst = rowInstances({ ...before, tags }).find(i => i.isLive);
+            if (!inst) return reply.code(400).send({ error: 'Aucune séance de cet événement prévue à ±12 h de maintenant.' });
+            if (parseLive(before.tags) && rowInstances(before).some(i => i.isLive)) return reply.code(409).send({ error: 'Cette séance est déjà démarrée.' });
+            const updated = await save({ tags });
+            await audit(actor, 'row.live-start', String(id), { start: inst.start });
+            const announced = b.announce === false ? null : await announcements.announceLive(inst, { message: b.message, pingRole: Boolean(b.pingRole) });
+            const discordEvent = await discordEvents.setLiveStatus(inst, 'active');
+            return { row: rowDto(updated), announced, discordEvent };
+        }
+
+        const liveIso = parseLive(before.tags);
+        if (!liveIso) return reply.code(400).send({ error: 'Cette séance n’a pas été démarrée.' });
+        if (b.action === 'cancel') {
+            const updated = await save({ tags: removeLive(before.tags) });
+            await audit(actor, 'row.live-cancel', String(id), null);
+            return { row: rowDto(updated) };
+        }
+        if (b.action !== 'end') return reply.code(400).send({ error: 'Action inconnue (start, end, cancel).' });
+
+        const inst = rowInstances(before).find(i => i.liveStartedAt);
+        const minutes = Math.max(1, Math.floor((now - new Date(liveIso)) / 60000));
+        const occurrences = rowInstances({ ...before, tags: removeLive(before.tags) }).filter(i => !i.isCanceled && !i.isPlanned);
+        const changes = { tags: removeLive(before.tags) };
+        if (occurrences.length <= 1) {
+            // Séance unique : la durée réelle EST cette séance. Une "Date de fin" sur un autre jour
+            // primerait sur la durée : on la cale aussi sur la fin réelle.
+            changes.duration_raw = minutesToDuration(minutes);
+            const startDay = (before.start_raw || '').slice(0, 10);
+            if (before.end_raw && before.end_raw.slice(0, 10) !== startDay) changes.end_raw = frDateTime(now);
+        } else {
+            // Série : "Durée Réelle" est cumulée sur toute la ligne (convention du tableur).
+            const [h, m] = (before.duration_raw || '0:0').split(':').map(n => parseInt(n, 10) || 0);
+            changes.duration_raw = minutesToDuration(h * 60 + m + minutes);
+        }
+        const updated = await save(changes);
+        await audit(actor, 'row.live-end', String(id), { minutes });
+        const discordEvent = inst ? await discordEvents.setLiveStatus(inst, 'completed') : null;
+        return { row: rowDto(updated), minutes, discordEvent };
     });
 
     // Historique d'un événement + restauration d'une version.
@@ -605,6 +681,47 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         }
     });
 
+    app.post('/api/v1/admin/import/cine', admin, async (request) => {
+        const result = await community.importCine();
+        await audit(request.user.discord_id, 'import.cine', null, result);
+        return result;
+    });
+
+    app.post('/api/v1/admin/import/ideas', admin, async (request) => {
+        const result = await community.importIdeas();
+        await audit(request.user.discord_id, 'import.ideas', null, result);
+        return result;
+    });
+
+    // Ciné-choix : saisie/correction d'une semaine (rédacteurs), suppression (admin).
+    app.put('/api/v1/editor/cine/:date', editor, async (request, reply) => {
+        const { week, error } = validateCineWeek({ ...request.body, date: request.params.date });
+        if (error) return reply.code(400).send({ error });
+        await community.saveCineWeek(week, request.user.discord_id);
+        await audit(request.user.discord_id, 'cine.save', week.date, week);
+        return community.cineWeeks();
+    });
+    app.delete('/api/v1/admin/cine/:date', admin, async (request, reply) => {
+        if (!(await community.deleteCineWeek(request.params.date))) return reply.code(404).send({ error: 'Semaine introuvable.' });
+        await audit(request.user.discord_id, 'cine.delete', request.params.date, null);
+        return { ok: true };
+    });
+
+    // Boîte à idées : modération.
+    app.get('/api/v1/admin/ideas', admin, async (request) => community.ideas({ user: request.user, all: true }));
+    app.put('/api/v1/admin/ideas/:id', admin, async (request, reply) => {
+        const { idea, error } = validateIdea(request.body, { partial: true });
+        if (error) return reply.code(400).send({ error });
+        await community.updateIdea(parseInt(request.params.id, 10), idea);
+        await audit(request.user.discord_id, 'idea.update', request.params.id, idea);
+        return { ok: true };
+    });
+    app.delete('/api/v1/admin/ideas/:id', admin, async (request, reply) => {
+        if (!(await community.deleteIdea(parseInt(request.params.id, 10)))) return reply.code(404).send({ error: 'Idée introuvable.' });
+        await audit(request.user.discord_id, 'idea.delete', request.params.id, null);
+        return { ok: true };
+    });
+
     app.post('/api/v1/admin/import/birthdays', admin, async (request, reply) => {
         const res = await fetchImpl(CONFIG.BIRTHDAY_CSV_URL).catch(() => null);
         if (!res?.ok) return reply.code(502).send({ error: 'Tableur des anniversaires injoignable.' });
@@ -736,6 +853,7 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         return { ...(await editorSettings()), discordEvents: await discordEvents.status() };
     });
     app.post('/api/v1/admin/discord-events/sync', admin, async () => discordEvents.sync());
+    app.get('/api/v1/admin/discord-events/diagnose', admin, async () => discordEvents.diagnose());
 
     app.get('/api/v1/admin/audit', admin, async () => {
         const { rows } = await db.query(
