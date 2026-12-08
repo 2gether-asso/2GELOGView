@@ -113,6 +113,22 @@ const btnGhost = `${btnBase} text-slate-300 bg-white/5 hover:bg-white/10`;
 const inputCls = 'w-full bg-black/40 border border-white/5 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500';
 const sectionTitle = (text, extra = '') => `<div class="flex items-center justify-between text-2xs text-slate-500 uppercase font-bold mb-1.5"><span>${text}</span>${extra}</div>`;
 const segBtn = (attr, value, label) => `<button ${attr}="${escapeHtml(value)}" class="text-xs font-bold px-2.5 py-1.5 rounded-lg transition-all">${escapeHtml(label)}</button>`;
+/** Bloc repliable numéroté du Builder ; l'état ouvert/fermé est mémorisé par bloc. */
+const card = (n, icon, title, key, body, { open = true } = {}) => {
+    let isOpen = open;
+    try { const saved = localStorage.getItem(`pb:card:${key}`); if (saved !== null) isOpen = saved === '1'; } catch { /* stockage indisponible */ }
+    return `
+        <details data-pb-card="${key}" class="group/card rounded-2xl border border-white/5 bg-black/20 open:bg-black/25 open:border-white/10 transition-colors" ${isOpen ? 'open' : ''}>
+            <summary class="flex items-center gap-2.5 px-3.5 py-3 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                <span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-200 text-2xs font-black flex items-center justify-center shrink-0">${n}</span>
+                <span class="text-sm" aria-hidden="true">${icon}</span>
+                <span class="text-xs font-black text-white uppercase tracking-wider">${title}</span>
+                <span data-pb-sum="${key}" class="ml-auto text-3xs text-slate-400 font-semibold truncate max-w-[55%] text-right"></span>
+                <span class="text-slate-500 transition-transform group-open/card:rotate-180 shrink-0" aria-hidden="true">▾</span>
+            </summary>
+            <div class="px-3.5 pb-3.5 space-y-3">${body}</div>
+        </details>`;
+};
 const STATUS_LABEL = { posted: '✅ Posté', scheduled: '⏰ Programmé', failed: '⚠️ Échec', deleted: '🗑️ Supprimé' };
 
 /**
@@ -142,68 +158,89 @@ export function mountProgBuilder(root, getEvents) {
 
     root.innerHTML = `
         <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,400px)_minmax(0,1fr)] gap-6">
-            <div class="space-y-5" data-pb-controls>
-                <div>
-                    ${sectionTitle('Préréglage', '<span data-pb-preset-hint class="normal-case font-medium text-slate-600"></span>')}
-                    <div class="flex gap-1.5">
-                        <select data-pb-preset class="${inputCls} flex-1"></select>
-                        <button data-pb-preset-save class="${btnGhost}" title="Enregistrer les réglages actuels dans ce préréglage">Enregistrer</button>
-                        <button data-pb-preset-new class="${btnGhost}" title="Nouveau préréglage à partir des réglages actuels">+</button>
-                    </div>
-                    <details class="mt-2 group">
-                        <summary class="text-3xs text-slate-500 cursor-pointer hover:text-slate-300">Préréglage par défaut, saisons, suppression…</summary>
-                        <div class="mt-2 space-y-2 bg-black/20 rounded-lg p-2.5 border border-white/5">
-                            <div class="flex gap-1.5">
-                                <button data-pb-preset-default class="${btnGhost} flex-1">Définir comme défaut</button>
-                                <button data-pb-preset-delete class="${btnBase} text-rose-300 hover:bg-rose-500/10">Supprimer</button>
-                            </div>
-                            <p class="text-3xs text-slate-500 leading-relaxed">Pendant une saison, le post automatique (et l'ouverture du Builder) utilise le préréglage associé :</p>
-                            <div data-pb-season-map class="grid grid-cols-2 gap-1.5"></div>
-                        </div>
-                    </details>
-                </div>
-
-                <div>
-                    ${sectionTitle('Période')}
-                    <div class="grid grid-cols-5 gap-1 bg-black/20 p-1 rounded-xl border border-white/5" role="group" aria-label="Période">
+            <div class="space-y-3" data-pb-controls>
+                ${card(1, '📅', 'Période', 'period', `
+                    <div class="grid grid-cols-5 gap-1 bg-black/30 p-1 rounded-xl border border-white/5" role="group" aria-label="Période">
                         ${Object.entries(PROG_RANGES).map(([k, l]) => segBtn('data-pb-range', k, l)).join('')}
                     </div>
-                    <div data-pb-range-nav class="flex items-center gap-2 mt-2">
-                        <button data-pb-offset="-1" class="${btnGhost} !px-2" aria-label="Période précédente">${Icons.chevronLeft('w-4 h-4')}</button>
-                        <div data-pb-range-label class="flex-1 text-center text-xs text-slate-300 font-semibold"></div>
-                        <button data-pb-offset="1" class="${btnGhost} !px-2" aria-label="Période suivante">${Icons.chevronRight('w-4 h-4')}</button>
+                    <div data-pb-range-nav class="flex items-center gap-2">
+                        <button data-pb-offset="-1" class="${btnGhost} !px-2.5" aria-label="Période précédente">${Icons.chevronLeft('w-4 h-4')}</button>
+                        <div data-pb-range-label class="flex-1 text-center text-sm text-white font-bold"></div>
+                        <button data-pb-offset="1" class="${btnGhost} !px-2.5" aria-label="Période suivante">${Icons.chevronRight('w-4 h-4')}</button>
                     </div>
-                    <div data-pb-custom class="hidden grid grid-cols-2 gap-2 mt-2">
+                    <div data-pb-custom class="hidden grid grid-cols-2 gap-2">
                         <label class="text-3xs text-slate-500">Du<input type="date" data-pb-custom-start class="${inputCls} mt-0.5"></label>
                         <label class="text-3xs text-slate-500">Au<input type="date" data-pb-custom-end class="${inputCls} mt-0.5"></label>
+                    </div>`)}
+
+                ${card(2, '🎞️', 'Séances', 'sessions', `
+                    <div class="flex items-center justify-between text-3xs text-slate-500">
+                        <span>☑ inclure · ★ à la une · ✏️ texte de l'image</span>
+                        <span class="flex gap-2">
+                            <button data-pb-sessions-all="1" class="font-semibold hover:text-slate-200">Tout</button>
+                            <button data-pb-sessions-all="0" class="font-semibold hover:text-slate-200">Aucune</button>
+                        </span>
                     </div>
-                </div>
+                    <div data-pb-sessions class="space-y-1 max-h-80 overflow-y-auto custom-scroll pr-1"></div>`)}
 
-                <div class="grid grid-cols-2 gap-3">
-                    <label class="block">${sectionTitle('Format')}
-                        <select data-pb-opt="format" class="${inputCls}">${Object.entries(PROG_FORMATS).map(([k, f]) => `<option value="${k}">${escapeHtml(f.label)}</option>`).join('')}</select>
-                    </label>
-                    <label class="block">${sectionTitle('Densité')}
-                        <select data-pb-opt="density" class="${inputCls}">${Object.entries(PROG_DENSITIES).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
-                    </label>
-                </div>
-
-                <div>
-                    ${sectionTitle('Fond', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="background" class="hidden"></label>`)}
-                    <div data-pb-backgrounds class="grid grid-cols-4 gap-1.5"></div>
-                </div>
-
-                <div>
-                    ${sectionTitle("Couleur d'accent")}
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        ${PROG_ACCENTS.map(c => `<button data-pb-accent="${c}" aria-label="Accent ${c}" class="w-7 h-7 rounded-full border-2 transition-all" style="background:${c}"></button>`).join('')}
-                        <label class="relative w-7 h-7 rounded-full border-2 border-white/20 overflow-hidden cursor-pointer" title="Couleur personnalisée">
-                            <input type="color" data-pb-accent-custom class="absolute inset-0 w-[200%] h-[200%] -translate-x-1/4 -translate-y-1/4 cursor-pointer">
+                ${card(3, '🎨', 'Apparence', 'style', `
+                    <div>
+                        ${sectionTitle('Préréglage', '<span data-pb-preset-hint class="normal-case font-medium text-slate-600"></span>')}
+                        <div class="flex gap-1.5">
+                            <select data-pb-preset class="${inputCls} flex-1"></select>
+                            <button data-pb-preset-save class="${btnGhost}" title="Enregistrer les réglages actuels dans ce préréglage">Enregistrer</button>
+                            <button data-pb-preset-new class="${btnGhost}" title="Nouveau préréglage à partir des réglages actuels">+</button>
+                        </div>
+                        <details class="mt-2">
+                            <summary class="text-3xs text-slate-500 cursor-pointer hover:text-slate-300">Préréglage par défaut, saisons, suppression…</summary>
+                            <div class="mt-2 space-y-2 bg-black/20 rounded-lg p-2.5 border border-white/5">
+                                <div class="flex gap-1.5">
+                                    <button data-pb-preset-default class="${btnGhost} flex-1">Définir comme défaut</button>
+                                    <button data-pb-preset-delete class="${btnBase} text-rose-300 hover:bg-rose-500/10">Supprimer</button>
+                                </div>
+                                <p class="text-3xs text-slate-500 leading-relaxed">Pendant une saison, le post automatique (et l'ouverture du Builder) utilise le préréglage associé :</p>
+                                <div data-pb-season-map class="grid grid-cols-2 gap-1.5"></div>
+                            </div>
+                        </details>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block">${sectionTitle('Format')}
+                            <select data-pb-opt="format" class="${inputCls}">${Object.entries(PROG_FORMATS).map(([k, f]) => `<option value="${k}">${escapeHtml(f.label)}</option>`).join('')}</select>
+                        </label>
+                        <label class="block">${sectionTitle('Densité')}
+                            <select data-pb-opt="density" class="${inputCls}">${Object.entries(PROG_DENSITIES).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select>
                         </label>
                     </div>
-                </div>
+                    <div>
+                        ${sectionTitle('Fond', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="background" class="hidden"></label>`)}
+                        <div data-pb-backgrounds class="grid grid-cols-4 gap-1.5"></div>
+                    </div>
+                    <div>
+                        ${sectionTitle("Couleur d'accent")}
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            ${PROG_ACCENTS.map(c => `<button data-pb-accent="${c}" aria-label="Accent ${c}" class="w-7 h-7 rounded-full border-2 transition-all" style="background:${c}"></button>`).join('')}
+                            <label class="relative w-7 h-7 rounded-full border-2 border-white/20 overflow-hidden cursor-pointer" title="Couleur personnalisée">
+                                <input type="color" data-pb-accent-custom class="absolute inset-0 w-[200%] h-[200%] -translate-x-1/4 -translate-y-1/4 cursor-pointer">
+                            </label>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 gap-1">
+                        ${[
+                            ['showEmptyDays', 'Afficher les jours sans session'],
+                            ['showBanners', 'Visuels dans les cartes'],
+                            ['showCanceled', 'Afficher les sessions annulées / reportées (tampon)'],
+                            ['showQr', 'QR code vers le planning'],
+                            ['appendLinks', 'Ajouter le lien de chaque session au message'],
+                            ['autoUpdate', 'Mettre à jour le post si le planning change']
+                        ].map(([k, l]) => `<label class="flex items-center justify-between gap-2 text-xs text-slate-300 cursor-pointer rounded-lg px-2 py-1.5 hover:bg-white/5"><span>${l}</span><input type="checkbox" data-pb-toggle="${k}" class="accent-indigo-500 w-4 h-4"></label>`).join('')}
+                        <label class="flex items-center justify-between gap-2 text-xs text-slate-300 cursor-pointer rounded-lg px-2 py-1.5 hover:bg-white/5"><span>Affiches TMDB pour les films / séries</span><input type="checkbox" data-pb-posters class="accent-indigo-500 w-4 h-4"></label>
+                    </div>
+                    <div>
+                        ${sectionTitle('Logos partenaires', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="logo" class="hidden"></label>`)}
+                        <div data-pb-logos class="flex flex-wrap gap-1.5"></div>
+                    </div>`, { open: false })}
 
-                <div class="space-y-3">
+                ${card(4, '✍️', 'Textes & message', 'texts', `
                     <label class="block">${sectionTitle('Titre (optionnel)')}
                         <input data-pb-field="title" maxlength="40" placeholder="ex: Programme spécial vacances" class="${inputCls}">
                     </label>
@@ -213,51 +250,29 @@ export function mountProgBuilder(root, getEvents) {
                     <label class="block">${sectionTitle("Note en bas de l'image (optionnel)")}
                         <textarea data-pb-field="note" rows="2" maxlength="280" placeholder="ex: Le film de vendredi sera choisi par sondage !" class="${inputCls} resize-y"></textarea>
                     </label>
-                    <div class="grid grid-cols-1 gap-1.5">
-                        ${[
-                            ['showEmptyDays', 'Afficher les jours sans session'],
-                            ['showBanners', 'Visuels dans les cartes'],
-                            ['showCanceled', 'Afficher les sessions annulées / reportées (tampon)'],
-                            ['showQr', 'QR code vers le planning'],
-                            ['appendLinks', 'Ajouter le lien de chaque session au message'],
-                            ['autoUpdate', 'Mettre à jour le post si le planning change']
-                        ].map(([k, l]) => `<label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-toggle="${k}" class="accent-indigo-500"> ${l}</label>`).join('')}
-                        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer"><input type="checkbox" data-pb-posters class="accent-indigo-500"> Affiches TMDB pour les films / séries</label>
-                    </div>
-                </div>
-
-                <div>
-                    ${sectionTitle('Logos partenaires', `<label class="normal-case font-semibold text-indigo-300 hover:text-indigo-200 cursor-pointer">+ Importer<input type="file" accept="image/png,image/jpeg,image/webp" data-pb-upload="logo" class="hidden"></label>`)}
-                    <div data-pb-logos class="flex flex-wrap gap-1.5"></div>
-                </div>
-
-                <div>
-                    ${sectionTitle('Sessions', '<span class="normal-case font-medium text-slate-600">★ à la une · ✏️ texte de l\'image</span>')}
-                    <div data-pb-sessions class="space-y-1 max-h-72 overflow-y-auto custom-scroll pr-1"></div>
-                </div>
-
-                <div>
-                    ${sectionTitle('Message Discord', '<button data-pb-template-reset class="normal-case font-semibold text-slate-500 hover:text-slate-300">Modèle par défaut</button>')}
-                    <textarea data-pb-template rows="3" maxlength="1800" class="${inputCls} resize-y font-mono"></textarea>
-                    <div class="flex flex-wrap gap-1 mt-1.5">
-                        ${['role', 'titre', 'semaine', 'periode', 'debut', 'fin', 'nb_sessions', 'lien', 'liste'].map(v => `<button data-pb-var="${v}" class="text-3xs font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200">{${v}}</button>`).join('')}
-                    </div>
-                </div>
+                    <div>
+                        ${sectionTitle('Message Discord', '<button data-pb-template-reset class="normal-case font-semibold text-slate-500 hover:text-slate-300">Modèle par défaut</button>')}
+                        <textarea data-pb-template rows="3" maxlength="1800" class="${inputCls} resize-y font-mono"></textarea>
+                        <div class="flex flex-wrap gap-1 mt-1.5">
+                            ${['role', 'titre', 'semaine', 'periode', 'debut', 'fin', 'nb_sessions', 'lien', 'liste'].map(v => `<button data-pb-var="${v}" class="text-3xs font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200">{${v}}</button>`).join('')}
+                        </div>
+                    </div>`, { open: false })}
 
                 <div data-pb-warnings class="space-y-1"></div>
 
-                <div class="space-y-2 bg-black/20 rounded-xl p-3 border border-white/5">
+                <div class="xl:sticky xl:bottom-0 z-10 space-y-2 rounded-2xl p-3 border border-[#5865f2]/30 bg-[var(--surface-2,#1e1b2e)]/95 backdrop-blur shadow-[0_-10px_30px_-15px_rgba(0,0,0,0.6)]">
+                    <div class="flex items-center gap-2 text-2xs font-black uppercase tracking-wider text-[#aab2ff]"><span class="w-6 h-6 rounded-full bg-[#5865f2]/25 flex items-center justify-center">5</span>Publier <span data-pb-sum="publish" class="ml-auto normal-case tracking-normal font-semibold text-slate-400"></span></div>
                     <div class="grid grid-cols-2 gap-2">
                         <label class="block text-3xs text-slate-500">Salon<select data-pb-target class="${inputCls} mt-0.5"></select></label>
                         <label class="block text-3xs text-slate-500">Programmer (optionnel)<input type="datetime-local" data-pb-schedule class="${inputCls} mt-0.5"></label>
                     </div>
-                    <button data-pb-send class="${btnBase} w-full text-white bg-[#5865f2] hover:bg-[#4752c4]">
+                    <button data-pb-send class="${btnBase} w-full !py-2.5 !text-sm text-white bg-[#5865f2] hover:bg-[#4752c4] shadow-lg shadow-[#5865f2]/30">
                         ${Icons.messageCircle('w-4 h-4 shrink-0')}<span data-pb-send-label>Envoyer sur Discord</span>
                     </button>
                     <div class="grid grid-cols-3 gap-2">
-                        <button data-pb-download class="${btnGhost}">PNG</button>
-                        <button data-pb-copy class="${btnGhost}">Copier</button>
-                        <button data-pb-reset class="${btnGhost}" title="Revenir au préréglage sélectionné">Réinitialiser</button>
+                        <button data-pb-download class="${btnGhost}">⬇ PNG</button>
+                        <button data-pb-copy class="${btnGhost}">⧉ Copier</button>
+                        <button data-pb-reset class="${btnGhost}" title="Revenir au préréglage sélectionné">↺ Réinitialiser</button>
                     </div>
                     <p data-pb-weekly class="text-3xs text-slate-500 leading-relaxed"></p>
                 </div>
@@ -386,6 +401,22 @@ export function mountProgBuilder(root, getEvents) {
             : targets.map(t => `<option value="${escapeHtml(t.key)}" ${t.key === target ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('');
         const scheduled = Boolean($('[data-pb-schedule]').value);
         $('[data-pb-send-label]').textContent = scheduled ? 'Programmer l’envoi' : (target === 'staff' ? 'Envoyer un test au staff' : 'Envoyer sur Discord');
+        renderSummaries();
+    }
+
+    /** Résumé de chaque bloc, visible même replié. */
+    function renderSummaries() {
+        const r = currentRange();
+        const sum = (key, text) => { const el = $(`[data-pb-sum="${key}"]`); if (el) el.textContent = text; };
+        sum('period', r.period);
+        const sessions = listRangeEvents(getEvents(), r.start, r.days).filter(e => options.showCanceled || !e.isCanceled);
+        const included = sessions.filter(e => !excluded.has(progEventKey(e))).length;
+        sum('sessions', sessions.length ? `${included}/${sessions.length} incluse${included > 1 ? 's' : ''}${featuredKey ? ' · ★' : ''}` : 'aucune');
+        sum('style', [presetName, PROG_FORMATS[options.format]?.label].filter(Boolean).join(' · '));
+        sum('texts', options.headline || options.title || 'par défaut');
+        const t = targets.find(x => x.key === target);
+        const when = $('[data-pb-schedule]').value;
+        sum('publish', `${t ? t.label : 'aucun salon'}${when ? ` · ${fmtDateTime(new Date(when).toISOString())}` : ''}`);
     }
 
     function renderSessionList() {
@@ -646,8 +677,23 @@ export function mountProgBuilder(root, getEvents) {
     }
 
     // ------------------------------------------------------------------ événements
+    // Blocs repliables : état mémorisé (l'événement toggle ne remonte pas, d'où la capture).
+    root.addEventListener('toggle', (e) => {
+        const key = e.target?.dataset?.pbCard;
+        if (key) try { localStorage.setItem(`pb:card:${key}`, e.target.open ? '1' : '0'); } catch { /* stockage indisponible */ }
+    }, true);
+
     root.addEventListener('click', async (e) => {
         const t = e.target;
+        const all = t.closest('[data-pb-sessions-all]');
+        if (all) {
+            const r = currentRange();
+            const keys = listRangeEvents(getEvents(), r.start, r.days).map(progEventKey);
+            if (all.dataset.pbSessionsAll === '1') keys.forEach(k => excluded.delete(k));
+            else keys.forEach(k => excluded.add(k));
+            update({ sessions: true });
+            return;
+        }
         const assetDel = t.closest('[data-pb-asset-delete]');
         if (assetDel) {
             e.preventDefault();
@@ -840,6 +886,7 @@ export function mountProgBuilder(root, getEvents) {
         if (el.matches('[data-pb-opt]')) { options[el.dataset.pbOpt] = el.value; update(); return; }
         if (el.matches('[data-pb-session]')) {
             if (el.checked) excluded.delete(el.dataset.pbSession); else excluded.add(el.dataset.pbSession);
+            renderSummaries();
             scheduleRender();
             return;
         }

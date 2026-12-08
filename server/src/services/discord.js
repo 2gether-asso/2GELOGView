@@ -126,6 +126,19 @@ export function createDiscordClient({ env, fetchImpl = fetch }) {
         updateScheduledEvent: (id, payload) => bot('PATCH', `/guilds/${env.discordGuildId}/scheduled-events/${id}`, payload),
         deleteScheduledEvent: (id) => bot('DELETE', `/guilds/${env.discordGuildId}/scheduled-events/${id}`),
 
+        // ------------------------------------------------------------------ commandes slash
+        get applicationId() { return env.discordApplicationId || env.discordClientId; },
+        /** Remplace les commandes slash du serveur (PUT = liste complète, idempotent). */
+        registerGuildCommands(commands) {
+            return bot('PUT', `/applications/${env.discordApplicationId || env.discordClientId}/guilds/${env.discordGuildId}/commands`, commands);
+        },
+        /** Remplit la réponse différée d'une commande (jeton d'interaction valable 15 min). */
+        async editInteractionResponse(token, payload, file) {
+            const url = `${API}/webhooks/${env.discordApplicationId || env.discordClientId}/${token}`;
+            const res = await fetchImpl(messageUrl(url, '@original'), { method: 'PATCH', body: multipart(payload, file) });
+            return check(res, 'Réponse à la commande Discord');
+        },
+
         /**
          * Diagnostic pas à pas de la configuration du bot, pour dire précisément ce qui manque
          * (jeton, présence sur le serveur, permissions) au lieu d'un simple compteur d'erreurs.

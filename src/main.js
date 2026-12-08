@@ -18,6 +18,7 @@ import { initMeetupMap, updateMeetupMap, groupEventsByCity, cityLabel, getKnownC
 import { renderAdminView } from './ui/AdminView.js';
 import { mountProgBuilder } from './ui/ProgBuilderView.js';
 import { mountEventEditor } from './ui/EventEditorView.js';
+import { createEditorQuickActions } from './ui/EditorQuickActions.js';
 import { mountEditorDashboard } from './ui/EditorDashboardView.js';
 import { mountPollsAdmin, mountBirthdaysAdmin, mountMembersAdmin } from './ui/AdminManageViews.js';
 import {
@@ -2536,6 +2537,9 @@ const MONTH_NAMES = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'jui
 function renderAccountUi() {
     const user = getCurrentUser();
     const editor = hasRole('editor');
+    document.getElementById('btn-editor-fab')?.classList.toggle('hidden', !(editor && isApiEnabled()));
+    // Boutons ✎ de la rédaction sur le calendrier : apparaissent / disparaissent avec la connexion.
+    if (calendarInstance && CalendarView._lastEvents) CalendarView._applyEvents(calendarInstance, CalendarView._lastEvents);
     const panel = document.getElementById('account-panel');
     const toggle = document.getElementById('btn-admin-tools-toggle');
     const avatar = document.getElementById('account-toggle-avatar');
@@ -2780,6 +2784,27 @@ async function setupAdminMode() {
 
     document.getElementById('btn-admin-view').addEventListener('click', () => openAdmin('dashboard'));
     document.getElementById('btn-prog-builder').addEventListener('click', () => openAdmin('prog'));
+
+    // Rédaction directement depuis le calendrier et les fiches (voir EditorQuickActions.js) :
+    // bouton ＋, clic sur un créneau vide, ✎ / clic droit sur un événement, barre dans la fiche.
+    const openEditorWith = async (fn) => {
+        await openAdmin('events');
+        if (!hasRole('editor') || !adminViews.events) return;
+        await adminViews.events.ready;
+        fn(adminViews.events);
+    };
+    const quickActions = createEditorQuickActions({
+        openEditorRow: (id) => openEditorWith(view => view.openRow(id)),
+        openEditorNew: (row) => openEditorWith(view => view.openNew(row)),
+        onChanged: () => onPlanningChanged()
+    });
+    CalendarView.editorHooks = {
+        canEdit: quickActions.canEdit,
+        onEventMenu: (ev, point) => quickActions.menuFor(ev, point),
+        onCreate: (date, time, point) => quickActions.createMenu(date, time, point)
+    };
+    ModalView.onOpen = (ev) => quickActions.renderModalBar(ev, document.getElementById('modal-editor-actions'), { beforeAction: () => ModalView.hide() });
+    document.getElementById('btn-editor-fab')?.addEventListener('click', () => openEditorWith(view => view.openNew({})));
 
     document.getElementById('btn-close-admin').addEventListener('click', () => {
         overlay.classList.add('hidden');
@@ -3886,7 +3911,9 @@ function applyLoadedRows(rawRows) {
     repo.clear();
     rawRows.forEach(row => {
         const instances = EventGenerator.generate(row);
-        instances.forEach(inst => repo.add(inst));
+        // Ligne d'origine (API seulement) : sert aux actions de la rédaction depuis le calendrier.
+        const rowId = row._rowId ?? null;
+        instances.forEach(inst => repo.add(rowId ? { ...inst, rowId } : inst));
     });
     // « À planifier » (V3.4) : lignes sans date, qui ne génèrent aucune occurrence.
     unscheduledList = rawRows.map(row => EventGenerator.unscheduled(row)).filter(Boolean);

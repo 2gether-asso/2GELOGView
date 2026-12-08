@@ -1251,6 +1251,8 @@
             </div>
 
             <div id="modal-scroll-body" class="flex-1 min-h-0 overflow-y-auto custom-scroll p-6 pt-4 flex flex-col space-y-4 text-left">
+            <!-- Actions de la rédaction (modifier, annuler/reporter la date, démarrer...), remplie par main.js -->
+            <div id="modal-editor-actions" class="hidden"></div>
 
             <div class="grid grid-cols-2 gap-3 text-sm">
                 <div id="modal-time-container" class="bg-black/20 p-2.5 rounded-xl border border-white/5">
@@ -1849,6 +1851,8 @@
     <!-- Notifications "toast" (V2.2, voir src/ui/Toast.js) : remplace le pattern répété un peu
          partout ("échanger le contenu d'un bouton pour ✅ Copié! puis le restaurer") par un seul
          mécanisme cohérent, y compris pour une confirmation sans bouton précis (rappel activé...). -->
+    <!-- Rédaction : création rapide d'un événement (visible des rédacteurs / admins connectés) -->
+    <button id="btn-editor-fab" type="button" title="Nouvel événement" aria-label="Créer un nouvel événement" class="hidden fixed bottom-20 sm:bottom-8 right-4 sm:right-8 z-40 w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white text-3xl font-light leading-none shadow-[0_10px_30px_rgba(99,102,241,0.45)] hover:scale-105 hover:shadow-[0_14px_36px_rgba(99,102,241,0.6)] active:scale-95 transition-all flex items-center justify-center">+</button>
     <div id="toast-container" class="fixed inset-x-0 bottom-4 sm:bottom-6 z-[75] flex flex-col items-center gap-2 pointer-events-none px-4" aria-live="polite"></div>
 
     <script type="module" src="./src/main.js"></script>

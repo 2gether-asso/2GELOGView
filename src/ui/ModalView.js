@@ -28,6 +28,8 @@ export class ModalView {
      */
     /** Recherche libre (clic sur un participant) - posé par main.js. */
     static setSearchHandler(fn) { this._onSearch = fn; }
+    /** Appelé à chaque ouverture de fiche (barre d'actions de la rédaction). */
+    static onOpen = null;
 
     /**
      * Conventions du tableur (V3.4, voir SheetConventions.js) : séance remplacée (« Contre
@@ -399,6 +401,9 @@ export class ModalView {
         // Accessibilité clavier : mémorise l'élément d'origine et déplace le focus dans la modale.
         this._lastFocused = document.activeElement;
         document.getElementById('modal-close-btn').focus();
+
+        // Barre d'actions de la rédaction (voir EditorQuickActions.js, branchée par main.js).
+        try { this.onOpen?.(event); } catch (err) { console.error('[ModalView] onOpen', err); }
     }
 
     /**

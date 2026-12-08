@@ -96,6 +96,18 @@ Pour que chaque session des `DISCORD_EVENTS_DAYS` prochains jours apparaisse dan
 
 La synchro tourne toutes les 10 minutes (25 opérations max par passage, pour rester sous les limites de Discord) : création, mise à jour (titre, horaire, description) et suppression quand une session est annulée ou retirée. Seuls les événements créés par l'API sont touchés.
 
+Chaque événement porte une description (type, animateur, épisodes, fiche TMDB : synopsis, note, genres, durée) et une image de couverture (`@image`, sinon l'image TMDB, sinon la bannière du type). Sans « Durée réelle », la fin est calée sur la durée TMDB (film, ou somme des épisodes).
+
+### Commandes slash (optionnel)
+
+Le bot répond à `/planning`, `/fiche`, `/live demarrer|terminer`, `/event annuler|reporter` et `/prog apercu|publier`, sans connexion permanente à Discord (Discord appelle l'API en HTTP) :
+
+1. Developer Portal → **General Information** : copier la *Public Key* dans `DISCORD_PUBLIC_KEY`, et renseigner *Interactions Endpoint URL* = `PUBLIC_URL/discord/interactions` (Discord vérifie l'URL à l'enregistrement : l'API doit déjà tourner avec la clé).
+2. Ré-inviter le bot avec les scopes `bot` **et** `applications.commands`.
+3. Redémarrer l'API : les commandes sont déclarées sur le serveur à chaque démarrage (ou `POST /api/v1/admin/discord-commands/register`).
+
+Les droits sont ceux du site : `/live`, `/event` et `/prog` exigent le rôle rédaction (la personne doit s'être connectée une fois au site). Pour masquer ces commandes aux membres dans Discord : Paramètres du serveur → Intégrations → le bot → restreindre `/live`, `/event` et `/prog` au rôle staff.
+
 Les rôles se donnent dans Espace Admin → Membres & rôles. Pour quelqu'un qui ne s'est jamais connecté, on saisit son ID Discord (Discord → Paramètres → Avancés → Mode développeur, puis clic droit sur le profil → Copier l'identifiant).
 
 ---

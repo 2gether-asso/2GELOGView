@@ -33,6 +33,20 @@ C'est l'onglet qui s'ouvre en premier. On y trouve :
 
 ## 3. Éditeur d'événements (Espace Admin → Événements)
 
+### Depuis le calendrier (sans ouvrir l'Espace Admin)
+
+Connecté en rédaction, le site affiche :
+- un bouton **＋** en bas à droite : nouvel événement ;
+- un clic sur un **créneau vide** du calendrier : nouvel événement prérempli à cette date (et cette heure en vue Semaine/Jour) ;
+- un bouton **✎** au survol de chaque événement (ou **clic droit**) : modifier, démarrer/terminer la séance, annuler ou reporter **cette date**, rétablir, dupliquer, corbeille ;
+- la même barre **Rédaction** en haut de la fiche d'un événement.
+
+Ces actions suivent les mêmes règles que l'éditeur (validation par un admin si activée, annonce Discord des changements).
+
+### Depuis Discord
+
+`/live demarrer` · `/live terminer` · `/event annuler` · `/event reporter` · `/prog apercu` · `/prog publier` (rédaction), `/planning` et `/fiche` (tout le monde). Le nom de la séance se complète pendant la frappe.
+
 ### Trouver et organiser
 
 | Élément | Usage |

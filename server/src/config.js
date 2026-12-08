@@ -48,6 +48,11 @@ export function loadEnv(env = process.env) {
         // Bot (facultatif) pour synchroniser les "Événements" natifs du serveur Discord.
         discordBotToken: env.DISCORD_BOT_TOKEN || '',
         discordGuildId: env.DISCORD_GUILD_ID || '',
+        // Commandes slash (/planning, /fiche, /live...) : clé publique de l'application (Developer
+        // Portal → General Information) ; l'URL d'interactions à y renseigner est
+        // PUBLIC_URL/discord/interactions. Vide = commandes désactivées.
+        discordPublicKey: (env.DISCORD_PUBLIC_KEY || '').trim(),
+        discordApplicationId: env.DISCORD_APPLICATION_ID || '',
         discordEventsDays: Math.max(1, Math.min(60, int(env.DISCORD_EVENTS_DAYS, 14))),
         // Délai avant la mise à jour automatique des posts du programme après une modification
         // (regroupe une rafale de modifications en une seule édition du message Discord).

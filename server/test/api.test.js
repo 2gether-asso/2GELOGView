@@ -67,7 +67,10 @@ async function fakeFetch(url, opts = {}) {
             release_dates: { results: [{ iso_3166_1: 'FR', release_dates: [{ certification: 'TP' }] }] }
         });
     }
-    if (u.includes('/tv/1399/season/1')) return json({ episodes: [{ episode_number: 1, name: "L'hiver vient", still_path: '/s.jpg' }] });
+    if (u.includes('/tv/1399/season/1')) return json({ episodes: [{ episode_number: 1, name: "L'hiver vient", still_path: '/s.jpg', runtime: 62 }, { episode_number: 2, name: 'La route royale', runtime: 56 }, { episode_number: 3, name: 'Lord Snow', runtime: 58 }] });
+    if (u.includes('/tv/1399')) {
+        return json({ id: 1399, name: 'Game of Thrones', first_air_date: '2011-04-17', backdrop_path: '/got.jpg', overview: 'Sept familles nobles…', vote_average: 8.4, episode_run_time: [60], number_of_seasons: 8, genres: [{ name: 'Drame' }] });
+    }
     return new Response('not found', { status: 404 });
 }
 
@@ -546,4 +549,43 @@ test('synchro des événements Discord (bot) : création, mise à jour, suppress
     assert.ok(r3.deleted >= 1);
     assert.ok(botCalls.some(c => c.method === 'DELETE'));
     assert.equal((await as('editor', 'GET', '/api/v1/editor/settings')).json().discordEvents.configured, true);
+});
+
+test('événements Discord enrichis : synopsis, note, image et fin calée sur la durée TMDB', async () => {
+    const { discordEvents } = app.services;
+    const start = inDays(3, 21, 0);
+    const row = await createRow('editor', { name: 'Interstellar', type: 'Soirée Film', start_raw: frDateTime(start), tags: '@host:Sky' });
+    botCalls.length = 0;
+    await discordEvents.sync();
+    const created = botCalls.find(c => c.method === 'POST' && c.body.name === 'Interstellar');
+    assert.ok(created, 'événement créé');
+    assert.equal(new Date(created.body.scheduled_end_time) - new Date(created.body.scheduled_start_time), 169 * 60000, 'fin = durée TMDB du film');
+    assert.match(created.body.description, /Animé par Sky/);
+    assert.match(created.body.description, /Espace/, 'synopsis TMDB');
+    assert.match(created.body.description, /⭐ 8,5\/10/);
+    assert.match(created.body.description, /2 h 49/);
+    assert.ok(created.body.description.length <= 1000);
+    assert.match(created.body.image, /^data:image\/jpeg;base64,/, 'image de couverture encodée');
+
+    botCalls.length = 0;
+    assert.equal((await discordEvents.sync()).updated, 0, "pas de renvoi de l'image à chaque passage");
+    await as('editor', 'DELETE', `/api/v1/editor/rows/${row.id}`);
+    await discordEvents.sync();
+});
+
+test('durée TMDB : film, épisodes précis d’une série, et route de l’éditeur', async () => {
+    const day = frDate(inDays(5));
+    const film = (await as('editor', 'POST', '/api/v1/editor/tmdb/runtime', { name: 'Interstellar', type: 'Soirée Film', start_raw: `${day} 21:00` })).json();
+    assert.deepEqual([film.found, film.minutes], [true, 169]);
+
+    const serie = (await as('editor', 'POST', '/api/v1/editor/tmdb/runtime', {
+        name: 'Game of Thrones', type: 'Soirée Série', start_raw: `${day} 21:00`,
+        tags: `@tmdb: tv:1399\n${day} : S1 Ep 1 à 3`
+    })).json();
+    assert.equal(serie.found, true);
+    assert.equal(serie.minutes, 62 + 56 + 58, 'somme des épisodes 1 à 3 de la saison 1');
+
+    const jeux = (await as('editor', 'POST', '/api/v1/editor/tmdb/runtime', { name: 'Among Us', type: 'Soirée Jeux', start_raw: `${day} 21:00` })).json();
+    assert.equal(jeux.found, false, 'pas de recherche TMDB hors visionnage');
+    assert.equal((await app.inject({ method: 'POST', url: '/api/v1/editor/tmdb/runtime', payload: { name: 'x' } })).statusCode, 401, 'réservé à la rédaction');
 });

@@ -51,7 +51,7 @@ export async function buildApp({ db, env, fetchImpl = fetch, logger = true, cook
     const reminders = createReminderService({ db, env, planning, discord, log: app.log });
     const prog = createProgService({ db, env, planning, discord, tmdb, log: app.log });
     const announcements = createAnnouncementService({ db, env, discord, log: app.log });
-    const discordEvents = createDiscordEventsService({ db, env, planning, discord, log: app.log });
+    const discordEvents = createDiscordEventsService({ db, env, planning, discord, tmdb, fetchImpl, log: app.log });
     const live = createLiveService({ log: app.log });
     const community = createCommunityService({ db, fetchImpl });
 
@@ -70,8 +70,8 @@ export async function buildApp({ db, env, fetchImpl = fetch, logger = true, cook
     app.addHook('onClose', async () => { clearTimeout(autoUpdateTimer); live.close(); });
 
     await authPlugin(app, { db, env, discord, audit });
-    await registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, audit, fetchImpl });
+    const { bot } = await registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, discord, audit, fetchImpl });
 
-    app.decorate('services', { planning, tmdb, reminders, prog, discord, announcements, discordEvents, live, community });
+    app.decorate('services', { planning, tmdb, reminders, prog, discord, announcements, discordEvents, live, community, bot });
     return app;
 }

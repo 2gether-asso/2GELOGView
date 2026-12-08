@@ -194,7 +194,8 @@ export function createPlanningService({ db, fetchImpl = fetch, log = console }) 
             const { rows } = await db.query('SELECT * FROM event_rows WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC');
             return rows;
         },
-        async sheetRows() { return (await load()).rows.map(rowToSheet); },
+        /** Lignes publiques au format tableur, + `_rowId` (actions de la rédaction depuis le calendrier du site). */
+        async sheetRows() { return (await load()).rows.map(r => ({ ...rowToSheet(r), _rowId: r.id })); },
         async instances() { return (await load()).instances; },
 
         async exportCsv() {

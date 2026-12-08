@@ -9,6 +9,9 @@ import { showToast } from './Toast.js';
 const MAX_SKIP_ATTEMPTS = 36;
 
 export class CalendarView {
+    /** Branché par main.js pour la rédaction : { canEdit(), onEventMenu(ev, point), onCreate(date, time, point) }. */
+    static editorHooks = null;
+
     /**
      * Initialise et configure l'instance FullCalendar.
      * @param {string} elementId - L'id de la div HTML cible (ex: 'calendar')
@@ -217,7 +220,37 @@ export class CalendarView {
                 } else {
                     wrapper.innerHTML = isTimeGrid ? renderCompactEventChip(originalData, 'calendar') : renderEventCard(originalData, null, 'calendar');
                 }
+                // Rédaction (voir EditorQuickActions.js) : bouton ✎ au survol + clic droit = menu
+                // d'actions (modifier, annuler/reporter la date, démarrer...).
+                const hooks = CalendarView.editorHooks;
+                if (hooks?.canEdit() && arg.view.type !== 'listMonth') {
+                    wrapper.classList.add('relative', 'group/edit');
+                    const editBtn = document.createElement('button');
+                    editBtn.type = 'button';
+                    editBtn.className = 'cal-edit-btn absolute top-1 right-1 z-10 w-6 h-6 rounded-md bg-black/70 hover:bg-indigo-600 text-white text-xs leading-none flex items-center justify-center opacity-0 group-hover/edit:opacity-100 focus:opacity-100 transition-opacity shadow';
+                    editBtn.title = 'Actions de la rédaction';
+                    editBtn.setAttribute('aria-label', `Actions de la rédaction : ${originalData.title || ''}`);
+                    editBtn.textContent = '✎';
+                    const openMenu = (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const r = editBtn.getBoundingClientRect();
+                        hooks.onEventMenu(originalData, e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : { x: r.right - 256, y: r.bottom + 4 });
+                    };
+                    editBtn.addEventListener('click', openMenu);
+                    wrapper.addEventListener('contextmenu', openMenu);
+                    wrapper.appendChild(editBtn);
+                }
                 return { domNodes: [wrapper] };
+            },
+
+            // Rédaction : clic sur un créneau vide = proposer d'y créer un événement.
+            dateClick: function(info) {
+                const hooks = CalendarView.editorHooks;
+                if (!hooks?.canEdit()) return;
+                const d = info.date;
+                const time = info.allDay ? null : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+                hooks.onCreate(DateUtils.toLocalDateStr(d), time, { x: info.jsEvent.clientX, y: info.jsEvent.clientY });
             },
 
             eventClick: function(info) {

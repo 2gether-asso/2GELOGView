@@ -7,6 +7,7 @@ import { createSettings } from './settings.js';
 import { validateRowInput, rowDto, shiftRaw, stripStatusLines, rowInstances } from './services/planning.js';
 import { parseLive, setLive, removeLive, minutesToDuration } from '../../src/services/LiveSession.js';
 import { validateCineWeek, validateIdea } from './services/community.js';
+import { createBotCommands, registerInteractionRoute } from './services/botCommands.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const frDateTime = (d) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
@@ -43,7 +44,7 @@ export function rowAllowed(user, row) {
     return true;
 }
 
-export async function registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, audit, fetchImpl }) {
+export async function registerRoutes(app, { db, env, planning, tmdb, reminders, prog, announcements, discordEvents, live, community, discord, audit, fetchImpl }) {
     const editor = { preHandler: requireRole('editor') };
     const admin = { preHandler: requireRole('admin') };
     const member = { preHandler: requireRole('member') };
@@ -253,14 +254,20 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         return deleted;
     }
 
-    async function submitPending(request, reply, action, rowId, row, announce) {
+    /** Met une modification en attente de validation par un admin ; renvoie son id. */
+    async function queuePending(user, action, rowId, row, announce) {
         const { rows } = await db.query(
             'INSERT INTO pending_changes (row_id, action, payload, announce, created_by) VALUES ($1, $2, $3::jsonb, $4, $5) RETURNING id',
-            [rowId, action, JSON.stringify(row), announce, request.user.discord_id]
+            [rowId, action, JSON.stringify(row), announce, user.discord_id]
         );
-        await audit(request.user.discord_id, 'review.submit', String(rowId || ''), { pendingId: rows[0].id, action });
+        await audit(user.discord_id, 'review.submit', String(rowId || ''), { pendingId: rows[0].id, action });
         live.broadcast({ type: 'reviews' });
-        return reply.code(202).send({ pending: true, pendingId: rows[0].id });
+        return rows[0].id;
+    }
+
+    async function submitPending(request, reply, action, rowId, row, announce) {
+        const pendingId = await queuePending(request.user, action, rowId, row, announce);
+        return reply.code(202).send({ pending: true, pendingId });
     }
 
     app.post('/api/v1/editor/rows', editor, async (request, reply) => {
@@ -310,36 +317,39 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
     // Séance en direct : « Démarrer » (annonce Discord + événement Discord « en cours »), « Terminer »
     // (inscrit la vraie durée dans Durée Réelle), « Annuler le démarrage ». Opérationnel : pas de
     // passage par la validation des modifications.
-    app.post('/api/v1/editor/rows/:id/live', editor, async (request, reply) => {
-        const id = parseInt(request.params.id, 10);
+    /**
+     * Démarrer / Terminer / Annuler le démarrage d'une séance (site et commande Discord /live).
+     * @returns {Promise<{status: number, body: Object}>}
+     */
+    async function liveAction(id, user, b = {}) {
+        const fail = (status, error) => ({ status, body: { error } });
         const before = await planning.getRow(id);
-        if (!before || before.deleted_at) return reply.code(404).send({ error: 'Événement introuvable.' });
-        if (!rowAllowed(request.user, before)) return reply.code(403).send({ error: 'Cet événement est hors de vos permissions.' });
-        const b = request.body || {};
-        const actor = request.user.discord_id;
+        if (!before || before.deleted_at) return fail(404, 'Événement introuvable.');
+        if (!rowAllowed(user, before)) return fail(403, 'Cet événement est hors de vos permissions.');
+        const actor = user.discord_id;
         const now = new Date();
         const save = (changes) => planning.updateRow(id, { ...before, ...changes }, actor, { announce: false });
 
         if (b.action === 'start') {
             const tags = setLive(before.tags, now);
             const inst = rowInstances({ ...before, tags }).find(i => i.isLive);
-            if (!inst) return reply.code(400).send({ error: 'Aucune séance de cet événement prévue à ±12 h de maintenant.' });
-            if (parseLive(before.tags) && rowInstances(before).some(i => i.isLive)) return reply.code(409).send({ error: 'Cette séance est déjà démarrée.' });
+            if (!inst) return fail(400, 'Aucune séance de cet événement prévue à ±12 h de maintenant.');
+            if (parseLive(before.tags) && rowInstances(before).some(i => i.isLive)) return fail(409, 'Cette séance est déjà démarrée.');
             const updated = await save({ tags });
             await audit(actor, 'row.live-start', String(id), { start: inst.start });
             const announced = b.announce === false ? null : await announcements.announceLive(inst, { message: b.message, pingRole: Boolean(b.pingRole) });
             const discordEvent = await discordEvents.setLiveStatus(inst, 'active');
-            return { row: rowDto(updated), announced, discordEvent };
+            return { status: 200, body: { row: rowDto(updated), announced, discordEvent } };
         }
 
         const liveIso = parseLive(before.tags);
-        if (!liveIso) return reply.code(400).send({ error: 'Cette séance n’a pas été démarrée.' });
+        if (!liveIso) return fail(400, 'Cette séance n’a pas été démarrée.');
         if (b.action === 'cancel') {
             const updated = await save({ tags: removeLive(before.tags) });
             await audit(actor, 'row.live-cancel', String(id), null);
-            return { row: rowDto(updated) };
+            return { status: 200, body: { row: rowDto(updated) } };
         }
-        if (b.action !== 'end') return reply.code(400).send({ error: 'Action inconnue (start, end, cancel).' });
+        if (b.action !== 'end') return fail(400, 'Action inconnue (start, end, cancel).');
 
         const inst = rowInstances(before).find(i => i.liveStartedAt);
         const minutes = Math.max(1, Math.floor((now - new Date(liveIso)) / 60000));
@@ -359,8 +369,23 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         const updated = await save(changes);
         await audit(actor, 'row.live-end', String(id), { minutes });
         const discordEvent = inst ? await discordEvents.setLiveStatus(inst, 'completed') : null;
-        return { row: rowDto(updated), minutes, discordEvent };
+        return { status: 200, body: { row: rowDto(updated), minutes, discordEvent } };
+    }
+
+    // Séance en direct : « Démarrer » (annonce Discord + événement Discord « en cours »), « Terminer »
+    // (inscrit la vraie durée dans Durée Réelle), « Annuler le démarrage ». Opérationnel : pas de
+    // passage par la validation des modifications.
+    app.post('/api/v1/editor/rows/:id/live', editor, async (request, reply) => {
+        const r = await liveAction(parseInt(request.params.id, 10), request.user, request.body || {});
+        return reply.code(r.status).send(r.body);
     });
+
+    // Commandes slash Discord (/planning, /fiche, /live, /event, /prog) : mêmes règles que le site.
+    const bot = createBotCommands({
+        db, env, planning, tmdb, prog, discord, announcements, log: app.log,
+        ops: { liveAction, applyChange, needsReview, queuePending, rowAllowed, audit }
+    });
+    await registerInteractionRoute(app, bot);
 
     // Historique d'un événement + restauration d'une version.
     app.get('/api/v1/editor/rows/:id/history', editor, async (request) => {
@@ -464,6 +489,19 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
     app.get('/api/v1/editor/tmdb/search', editor, async (request, reply) => {
         if (!tmdb.configured) return reply.code(503).send({ error: 'TMDB non configuré.' });
         return tmdb.list(request.query.q);
+    });
+    // Durée TMDB d'une ligne (brouillon de l'éditeur, pas forcément enregistré) : somme des films /
+    // épisodes de ses séances, pour pré-remplir « Durée réelle » quand rien n'a été chronométré.
+    app.post('/api/v1/editor/tmdb/runtime', { ...editor, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
+        if (!tmdb.configured) return reply.code(503).send({ error: 'TMDB non configuré.' });
+        const { row, error } = validateRowInput({ ...(request.body || {}), duration_raw: '' });
+        if (error) return reply.code(400).send({ error });
+        try {
+            return await tmdb.runtimeForInstances(rowInstances(row));
+        } catch (err) {
+            request.log.warn({ err }, 'Durée TMDB indisponible');
+            return reply.code(502).send({ error: 'TMDB injoignable pour le moment.' });
+        }
     });
 
     // Modèles d'événements
@@ -853,6 +891,12 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         return { ...(await editorSettings()), discordEvents: await discordEvents.status() };
     });
     app.post('/api/v1/admin/discord-events/sync', admin, async () => discordEvents.sync());
+    app.post('/api/v1/admin/discord-commands/register', admin, async (request, reply) => {
+        if (!bot.configured) return reply.code(503).send({ error: 'DISCORD_PUBLIC_KEY manquant : commandes Discord désactivées.' });
+        const r = await bot.register();
+        await audit(request.user.discord_id, 'discord.commands-register', null, r);
+        return r;
+    });
     app.get('/api/v1/admin/discord-events/diagnose', admin, async () => discordEvents.diagnose());
 
     app.get('/api/v1/admin/audit', admin, async () => {
@@ -862,4 +906,6 @@ export async function registerRoutes(app, { db, env, planning, tmdb, reminders, 
         );
         return rows;
     });
+
+    return { bot };
 }

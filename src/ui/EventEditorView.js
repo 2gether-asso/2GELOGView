@@ -203,13 +203,14 @@ export function mountEventEditor(root, { onPlanningChanged }) {
                     <button data-ee-view="list" class="text-xs font-bold px-3 py-1.5 rounded-lg">Liste</button>
                     <button data-ee-view="week" class="text-xs font-bold px-3 py-1.5 rounded-lg">Semaine</button>
                 </div>
-                <button data-ee-new class="${btn} text-white bg-indigo-600 hover:bg-indigo-500">${Icons.badgePlus('w-4 h-4 shrink-0')}Nouvel événement</button>
+                <button data-ee-new class="${btn} !px-4 text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-900/40">${Icons.badgePlus('w-4 h-4 shrink-0')}Nouvel événement</button>
                 <select data-ee-template-pick class="${input} !w-auto" aria-label="Créer depuis un modèle"><option value="">Depuis un modèle…</option></select>
                 <button data-ee-trash class="${btn} text-slate-300 bg-white/5 hover:bg-white/10">${Icons.trash('w-4 h-4 shrink-0')}Corbeille</button>
             </div>
-            <div class="flex items-center gap-2">
-                <input data-ee-quick placeholder="Ajout rapide : « ven 21h film Dune 2h30 », « demain 20h30 jdr La Tour #oneshot »" class="${input} flex-1">
-                <button data-ee-quick-go class="${btn} text-slate-200 bg-white/10 hover:bg-white/15">${Icons.zap('w-4 h-4 shrink-0')}Ajouter</button>
+            <div class="flex items-center gap-2 bg-gradient-to-r from-amber-500/10 to-transparent border border-amber-500/20 rounded-xl p-1.5 pl-3">
+                <span class="text-amber-300 shrink-0" aria-hidden="true">${Icons.zap('w-4 h-4')}</span>
+                <input data-ee-quick aria-label="Ajout rapide" placeholder="Ajout rapide : « ven 21h film Dune 2h30 », « demain 20h30 jdr La Tour #oneshot »" class="flex-1 bg-transparent border-0 text-xs text-slate-200 placeholder-slate-500 focus:outline-none py-1.5">
+                <button data-ee-quick-go class="${btn} text-amber-950 bg-amber-400 hover:bg-amber-300">Ajouter ↵</button>
             </div>
             <div data-ee-filters class="flex gap-1 flex-wrap" role="group" aria-label="Filtre">
                 ${[['upcoming', 'À venir'], ['past', 'Passés'], ['drafts', 'Brouillons'], ['mine', 'Mes événements'], ['todo', 'Checklist incomplète'], ['all', 'Tous']]
@@ -226,6 +227,9 @@ export function mountEventEditor(root, { onPlanningChanged }) {
     const $$ = (s) => [...root.querySelectorAll(s)];
 
     // ------------------------------------------------------------------ chargement
+    let markReady;
+    const ready = new Promise(resolve => { markReady = resolve; });
+
     async function load() {
         try {
             rows = await api('/api/v1/editor/rows');
@@ -234,8 +238,12 @@ export function mountEventEditor(root, { onPlanningChanged }) {
             render();
         } catch (err) {
             $('[data-ee-list]').innerHTML = `<div class="text-xs text-rose-300">Impossible de charger les événements : ${escapeHtml(err.message)}</div>`;
+        } finally {
+            markReady();
         }
     }
+
+    const defaultChecklist = () => (editorSettings.checklistDefault || []).map(label => ({ label, done: false }));
 
     async function loadSide() {
         const [status, sugg, ppl, tpls, sett] = await Promise.allSettled([
@@ -522,11 +530,19 @@ export function mountEventEditor(root, { onPlanningChanged }) {
             ${anomalies.map(a => `<div class="mt-1 text-xs ${a.severity === 'error' ? 'text-rose-300' : 'text-amber-300'}">${escapeHtml(a.message)}</div>`).join('')}
             ${draft.status === 'draft' ? '<div class="mt-2 text-3xs text-slate-400">📝 Brouillon : invisible sur le site tant qu’il n’est pas publié.</div>' : ''}
         `;
+        const hint = $('[data-ee-when-hint]');
+        if (hint) {
+            const next = occ.find(o => !o.isCanceled && new Date(o.start) >= new Date(Date.now() - 6 * 3600000)) || occ[0];
+            const hm = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+            hint.innerHTML = !next ? '' : `📅 ${escapeHtml(new Date(next.start).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))}${next.allDay ? ' (toute la journée)' : ` · ${hm(next.start)}`}${next.end && next.end.includes('T') ? ` → ${hm(next.end)}${next.endIsEstimate ? ' <span class="text-slate-500">(estimée)</span>' : ''}` : ''}${occ.length > 1 ? ` · <span class="text-indigo-300">${occ.length} dates</span>` : ''}`;
+        }
         const sel = $('[data-ee-report-from]');
         if (sel) {
             const current = sel.value;
             sel.innerHTML = occ.filter(e => !e.isCanceled && !e.isPlanned).map(e => `<option value="${occKey(e)}" ${occKey(e) === current ? 'selected' : ''}>${escapeHtml(formatOccurrence(e))}</option>`).join('');
         }
+        syncTypeChips();
+        updateDirty();
     }
 
     function renderChecklist() {
@@ -563,6 +579,65 @@ export function mountEventEditor(root, { onPlanningChanged }) {
         }
     }
 
+    // ------------------------------------------------------------------ aides du formulaire
+    let formSnapshot = null;
+    const section = (n, title, body, hint = '') => `
+        <section class="bg-black/20 rounded-xl border border-white/5 p-4 space-y-3">
+            <div class="flex items-center gap-2.5">
+                <span class="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-200 text-2xs font-black flex items-center justify-center shrink-0">${n}</span>
+                <h4 class="text-xs font-black text-white uppercase tracking-wider">${title}</h4>
+            </div>
+            ${hint ? `<p class="text-3xs text-slate-500 -mt-1">${hint}</p>` : ''}
+            ${body}
+        </section>`;
+
+    function syncTypeChips() {
+        const current = $('[data-ee-field="type"]')?.value || '';
+        $$('[data-ee-type-chip]').forEach(b => {
+            const active = b.dataset.eeTypeChip === current;
+            b.classList.toggle('bg-white/15', active);
+            b.classList.toggle('border-white/40', active);
+            b.classList.toggle('text-white', active);
+            b.classList.toggle('bg-white/5', !active);
+            b.classList.toggle('border-white/5', !active);
+            b.classList.toggle('text-slate-300', !active);
+            b.setAttribute('aria-pressed', String(active));
+        });
+        const dot = $('[data-ee-type-dot]');
+        if (dot) dot.style.background = (CONFIG.THEMES[current] || CONFIG.THEMES.default || {}).col || '#6366f1';
+    }
+
+    const isDirty = () => Boolean(editing && formSnapshot !== null && JSON.stringify(draftFromForm()) !== formSnapshot);
+    function updateDirty() {
+        const el = $('[data-ee-dirty]');
+        if (!el) return;
+        const dirty = isDirty();
+        el.classList.toggle('hidden', !dirty);
+        el.classList.toggle('inline-flex', dirty);
+    }
+
+    /** Fermeture demandée par l'utilisateur (✕, Échap) : confirme si des modifications seraient perdues. */
+    function requestClose() {
+        if (isDirty() && !window.confirm('Fermer sans enregistrer ? Les modifications seront perdues.')) return;
+        closeForm();
+    }
+
+    /** Raccourcis « Ce soir », « Vendredi »… : date (et 21h si aucune heure). */
+    function applyWhen(key) {
+        const today = new Date();
+        let d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        if (key === 'tomorrow') d = addDays(d, 1);
+        else if (key === 'week') {
+            const cur = $('[data-ee-field="start_date"]').value;
+            d = addDays(cur ? new Date(`${cur}T12:00:00`) : d, 7);
+        } else if (/^\d$/.test(key)) d = addDays(d, (Number(key) - d.getDay() + 7) % 7);
+        $('[data-ee-field="start_date"]').value = isoDay(d);
+        const time = $('[data-ee-field="start_time"]');
+        if (!time.value) time.value = '21:00';
+        renderPreview();
+        updateDirty();
+    }
+
     function openForm(row) {
         editing = { checklist: [], ...row, checklist: [...(row.checklist || [])] };
         const s = splitRaw(row.start_raw);
@@ -574,78 +649,102 @@ export function mountEventEditor(root, { onPlanningChanged }) {
         const localPublish = row.publishAt ? (() => { const d = new Date(row.publishAt); return `${isoDay(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; })() : '';
         const ownOnly = me()?.permissions?.ownOnly && !isAdmin();
         const form = $('[data-ee-form]');
-        form.className = 'glass-panel rounded-2xl p-5 space-y-4 border border-indigo-500/30';
+        const typeColor = (t) => (CONFIG.THEMES[t] || CONFIG.THEMES.default || {}).col || '#6366f1';
+        form.className = 'glass-panel rounded-2xl border border-indigo-500/30 shadow-[0_20px_60px_-20px_rgba(99,102,241,0.35)] overflow-hidden';
         form.innerHTML = `
-            <div class="flex items-center justify-between gap-2">
-                <h3 class="text-sm font-black text-white">${isNew ? 'Nouvel événement' : 'Modifier l’événement'}</h3>
-                <div class="flex items-center gap-1">
-                    ${isNew ? '' : `<button data-ee-history-toggle class="text-slate-400 hover:text-white text-xs font-bold px-2 py-1 rounded hover:bg-white/10">Historique</button>`}
-                    <button data-ee-close class="text-slate-400 hover:text-white text-xs font-bold px-2 py-1 rounded hover:bg-white/10">Fermer</button>
+            <div class="flex items-center justify-between gap-3 px-5 py-3.5 bg-gradient-to-r from-indigo-600/25 via-violet-600/10 to-transparent border-b border-white/5">
+                <div class="flex items-center gap-3 min-w-0">
+                    <span data-ee-type-dot class="w-3 h-3 rounded-full shrink-0 ring-4 ring-white/5" style="background:${typeColor(row.type)}"></span>
+                    <div class="min-w-0">
+                        <h3 class="text-base font-black text-white leading-tight">${isNew ? 'Nouvel événement' : 'Modifier l’événement'}</h3>
+                        <div class="flex items-center gap-2 text-3xs text-slate-400 mt-0.5">
+                            <span data-ee-dirty class="hidden items-center gap-1 text-amber-300 font-bold"><span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>Modifications non enregistrées</span>
+                            <span class="hidden sm:inline">Ctrl + S pour enregistrer · Échap pour fermer</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    ${isNew ? '' : `<button data-ee-history-toggle class="text-slate-300 hover:text-white text-xs font-bold px-2.5 py-1.5 rounded-lg hover:bg-white/10">${Icons.clock('w-3.5 h-3.5 inline -mt-0.5 mr-1')}Historique</button>`}
+                    <button data-ee-close class="text-slate-400 hover:text-white text-base font-bold w-8 h-8 rounded-lg hover:bg-white/10" title="Fermer (Échap)" aria-label="Fermer">✕</button>
                 </div>
             </div>
+            <div class="p-5 space-y-4">
             <div data-ee-collab class="hidden"></div>
-            <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-5">
-                <div class="space-y-3">
-                    <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_200px] gap-3">
-                        <label><span class="${label}">Titre *</span><input data-ee-field="name" maxlength="200" class="${input}" value="${escapeHtml(row.name || '')}" required></label>
-                        <label><span class="${label}">Type</span>
-                            <select data-ee-field="type" class="${input}">
+            <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,320px)] gap-5">
+                <div class="space-y-4">
+                    ${section(1, 'L’essentiel', `
+                        <label class="block"><span class="${label}">Titre *</span><input data-ee-field="name" maxlength="200" class="${input} !text-base !font-bold !py-2.5" placeholder="ex : Interstellar, Soirée Among Us, AHS S13…" value="${escapeHtml(row.name || '')}" required></label>
+                        <div>
+                            <span class="${label}">Type</span>
+                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Type d’événement">
+                                ${types.map(t => `<button type="button" data-ee-type-chip="${escapeHtml(t)}" class="inline-flex items-center gap-1.5 text-2xs font-bold px-2.5 py-1.5 rounded-full border transition-all"><span class="w-2 h-2 rounded-full" style="background:${typeColor(t)}"></span>${escapeHtml(t)}</button>`).join('')}
+                            </div>
+                            <select data-ee-field="type" class="sr-only" tabindex="-1" aria-hidden="true">
                                 <option value="">—</option>
                                 ${types.map(t => `<option value="${escapeHtml(t)}" ${t === row.type ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
                             </select>
-                        </label>
-                    </div>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <label><span class="${label}">Début</span><input type="date" data-ee-field="start_date" class="${input}" value="${s.date}"></label>
-                        <label><span class="${label}">Heure</span><input type="time" data-ee-field="start_time" class="${input}" value="${s.time}"></label>
-                        <label><span class="${label}">Fin (option.)</span><input type="date" data-ee-field="end_date" class="${input}" value="${e.date}"></label>
-                        <label><span class="${label}">Heure de fin</span><input type="time" data-ee-field="end_time" class="${input}" value="${e.time}"></label>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <label><span class="${label}">Durée réelle (HH:MM)</span><input data-ee-field="duration_raw" placeholder="02:30" pattern="\\d{1,3}:\\d{2}" class="${input}" value="${escapeHtml(normalizeDuration(row.duration_raw))}"></label>
-                        <label><span class="${label}">Responsable</span>
-                            <select data-ee-field="owner" class="${input}" ${ownOnly ? 'disabled' : ''}>
-                                <option value="">—</option>
-                                ${people.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === row.ownerId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
-                            </select>
-                        </label>
-                        <label><span class="${label}">Visibilité</span>
-                            <select data-ee-field="status" class="${input}">
-                                <option value="published" ${row.status !== 'draft' ? 'selected' : ''}>Publié</option>
-                                <option value="draft" ${row.status === 'draft' ? 'selected' : ''}>Brouillon</option>
-                            </select>
-                        </label>
-                    </div>
-                    <label data-ee-publish-at class="${row.status === 'draft' ? 'block' : 'hidden'} max-w-[260px]"><span class="${label}">Publier automatiquement le (option.)</span><input type="datetime-local" data-ee-field="publish_at" class="${input}" value="${localPublish}"></label>
+                        </div>`)}
 
-                    <div class="bg-black/20 rounded-xl p-3 border border-white/5 space-y-2">
-                        <div class="text-2xs text-slate-500 uppercase font-bold">Fiche film / série & visuel</div>
-                        <div class="flex gap-1.5">
-                            <input data-ee-tmdb-q placeholder="Rechercher sur TMDB…" class="${input}">
-                            <button data-ee-tmdb-go class="${btn} text-slate-200 bg-white/10 hover:bg-white/15 shrink-0">${Icons.search('w-4 h-4')}</button>
-                            <label class="${btn} text-slate-200 bg-white/10 hover:bg-white/15 shrink-0 cursor-pointer" title="Envoyer une image (ajoute @image:)">${Icons.image('w-4 h-4')}<input type="file" data-ee-image-upload accept="image/png,image/jpeg,image/webp" class="hidden"></label>
+                    ${section(2, 'Quand', `
+                        <div class="flex flex-wrap gap-1.5">
+                            ${[['tonight', 'Ce soir'], ['tomorrow', 'Demain'], ['5', 'Vendredi'], ['6', 'Samedi'], ['0', 'Dimanche'], ['week', '+ 7 jours']].map(([k, l]) => `<button type="button" data-ee-when="${k}" class="text-2xs font-bold px-2.5 py-1 rounded-full bg-white/5 hover:bg-indigo-500/20 hover:text-indigo-100 text-slate-300 border border-white/5">${l}</button>`).join('')}
                         </div>
-                        <div data-ee-tmdb-results class="grid grid-cols-2 sm:grid-cols-4 gap-1.5"></div>
-                    </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            <label><span class="${label}">Début</span><input type="date" data-ee-field="start_date" class="${input}" value="${s.date}"></label>
+                            <label><span class="${label}">Heure</span><input type="time" data-ee-field="start_time" class="${input}" value="${s.time}"></label>
+                            <label><span class="${label}">Fin (option.)</span><input type="date" data-ee-field="end_date" class="${input}" value="${e.date}"></label>
+                            <label><span class="${label}">Heure de fin</span><input type="time" data-ee-field="end_time" class="${input}" value="${e.time}"></label>
+                        </div>
+                        <div>
+                            <span class="${label}">Durée réelle (HH:MM)</span>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <input data-ee-field="duration_raw" placeholder="02:30" pattern="\\d{1,3}:\\d{2}" class="${input} !w-24" value="${escapeHtml(normalizeDuration(row.duration_raw))}">
+                                ${['01:00', '01:30', '02:00', '02:30', '03:00'].map(d => `<button type="button" data-ee-dur="${d}" class="text-2xs font-bold px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300">${d.replace(/^0/, '').replace(':', 'h')}</button>`).join('')}
+                                <button type="button" data-ee-tmdb-runtime title="Remplir avec la durée TMDB (film, ou somme des épisodes de la ligne)" class="${btn} !py-1 text-sky-100 bg-sky-500/15 hover:bg-sky-500/25">⏱ TMDB</button>
+                            </div>
+                        </div>
+                        <p data-ee-when-hint class="text-3xs text-slate-400"></p>`)}
 
-                    <div class="bg-black/20 rounded-xl p-3 border border-white/5">
-                        <div class="text-2xs text-slate-500 uppercase font-bold mb-1.5">Ajouter une métadonnée</div>
+                    ${section(3, 'Fiche film / série & visuel', `
+                        <div class="flex gap-1.5">
+                            <input data-ee-tmdb-q placeholder="Rechercher sur TMDB (vide = le titre)…" class="${input}">
+                            <button data-ee-tmdb-go class="${btn} text-slate-200 bg-white/10 hover:bg-white/15 shrink-0" title="Rechercher">${Icons.search('w-4 h-4')}</button>
+                            <label class="${btn} text-slate-200 bg-white/10 hover:bg-white/15 shrink-0 cursor-pointer" title="Envoyer une image (ajoute @image:)">${Icons.image('w-4 h-4')}<span class="hidden sm:inline">Image</span><input type="file" data-ee-image-upload accept="image/png,image/jpeg,image/webp" class="hidden"></label>
+                        </div>
+                        <div data-ee-tmdb-results class="grid grid-cols-2 sm:grid-cols-4 gap-1.5"></div>`, 'Affiche, synopsis et durée viennent de TMDB : choisir la bonne fiche ajoute @tmdb.')}
+
+                    ${section(4, 'Détails', `
                         <div class="flex gap-1.5">
                             <select data-ee-meta-key class="${input} !w-auto">${META_KEYS.map(m => `<option value="${m.key}" data-list="${m.list}">${m.label}</option>`).join('')}</select>
                             <input data-ee-meta-value list="ee-dl-hosts" placeholder="ex: Helldwin" class="${input}">
                             <button data-ee-meta-add class="${btn} text-slate-200 bg-white/10 hover:bg-white/15 shrink-0">Ajouter</button>
                         </div>
-                    </div>
+                        <label class="block">
+                            <span class="${label}">Tags & métadonnées</span>
+                            <textarea data-ee-field="tags" rows="5" class="${input} font-mono resize-y" placeholder="@host:Helldwin&#10;#tag&#10;24/12/2026 : Episode 3">${escapeHtml(row.tags || '')}</textarea>
+                            <span class="flex flex-wrap gap-1 mt-1">${TAG_SNIPPETS.map(t => `<button type="button" data-ee-snippet="${escapeHtml(t)}" class="text-3xs font-mono font-bold text-slate-300 bg-white/5 hover:bg-white/15 rounded px-1.5 py-0.5">${escapeHtml(t)}</button>`).join('')}
+                                <a href="https://github.com/2gether-asso/2GELOGView/blob/main/GUIDE_METADONNEES.md" target="_blank" rel="noopener" class="text-3xs text-indigo-300 hover:text-indigo-200 underline ml-1 self-center">Guide des métadonnées</a></span>
+                        </label>
+                        <label class="block"><span class="${label}">Notes (commentaire libre, affiché sur la fiche)</span><textarea data-ee-field="notes" rows="3" class="${input} resize-y">${escapeHtml(row.notes || '')}</textarea></label>`)}
 
-                    <label class="block">
-                        <span class="${label}">Tags & métadonnées</span>
-                        <textarea data-ee-field="tags" rows="5" class="${input} font-mono resize-y" placeholder="@host:Helldwin&#10;#tag&#10;24/12/2026 : Episode 3">${escapeHtml(row.tags || '')}</textarea>
-                        <span class="flex flex-wrap gap-1 mt-1">${TAG_SNIPPETS.map(t => `<button type="button" data-ee-snippet="${escapeHtml(t)}" class="text-3xs font-mono font-bold text-slate-300 bg-white/5 hover:bg-white/15 rounded px-1.5 py-0.5">${escapeHtml(t)}</button>`).join('')}
-                            <a href="https://github.com/2gether-asso/2GELOGView/blob/main/GUIDE_METADONNEES.md" target="_blank" rel="noopener" class="text-3xs text-indigo-300 hover:text-indigo-200 underline ml-1 self-center">Guide des métadonnées</a></span>
-                    </label>
-                    <label class="block"><span class="${label}">Notes (commentaire libre)</span><textarea data-ee-field="notes" rows="3" class="${input} resize-y">${escapeHtml(row.notes || '')}</textarea></label>
+                    ${section(5, 'Organisation', `
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label><span class="${label}">Responsable</span>
+                                <select data-ee-field="owner" class="${input}" ${ownOnly ? 'disabled' : ''}>
+                                    <option value="">—</option>
+                                    ${people.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === row.ownerId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+                                </select>
+                            </label>
+                            <label><span class="${label}">Visibilité</span>
+                                <select data-ee-field="status" class="${input}">
+                                    <option value="published" ${row.status !== 'draft' ? 'selected' : ''}>🌍 Publié (visible sur le site)</option>
+                                    <option value="draft" ${row.status === 'draft' ? 'selected' : ''}>📝 Brouillon (rédaction seulement)</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label data-ee-publish-at class="${row.status === 'draft' ? 'block' : 'hidden'} max-w-[260px]"><span class="${label}">Publier automatiquement le (option.)</span><input type="datetime-local" data-ee-field="publish_at" class="${input}" value="${localPublish}"></label>`)}
                 </div>
-                <div class="space-y-3">
+                <div class="space-y-3 lg:sticky lg:top-4 lg:self-start">
                     ${canceled ? '' : livePanel(row, input, btn)}
                     <div data-ee-preview class="bg-black/20 rounded-xl p-3 border border-white/5"></div>
                     <div data-ee-report class="hidden bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 space-y-2">
@@ -664,8 +763,9 @@ export function mountEventEditor(root, { onPlanningChanged }) {
                     ${row.updatedAt ? `<p class="text-3xs text-slate-500">Dernière modification : ${escapeHtml(new Date(row.updatedAt).toLocaleString('fr-FR'))}${row.updatedBy ? ` par ${escapeHtml(personName(row.updatedBy))}` : ''}</p>` : ''}
                 </div>
             </div>
-            <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-white/5">
-                <button data-ee-save class="${btn} text-white bg-indigo-600 hover:bg-indigo-500">${Icons.checkCircle('w-4 h-4 shrink-0')}${isNew ? 'Créer' : 'Enregistrer'}</button>
+            </div>
+            <div class="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 px-5 py-3 bg-[var(--surface-2,#1e1b2e)]/95 backdrop-blur border-t border-white/10">
+                <button data-ee-save class="${btn} !px-5 !py-2.5 !text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-900/40">${Icons.checkCircle('w-4 h-4 shrink-0')}${isNew ? 'Créer l’événement' : 'Enregistrer'}</button>
                 ${isNew ? '' : `
                     ${canceled
                         ? `<button data-ee-restore class="${btn} text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25">Rétablir</button>`
@@ -680,16 +780,20 @@ export function mountEventEditor(root, { onPlanningChanged }) {
             </div>
         `;
         form.querySelector('[data-ee-field="type"]').value = row.type || '';
+        syncTypeChips();
         renderPreview();
         renderChecklist();
         renderPresence();
         sendPresence();
+        formSnapshot = JSON.stringify(draftFromForm());
+        updateDirty();
         form.scrollIntoView({ behavior: 'smooth', block: 'start' });
         form.querySelector('[data-ee-field="name"]').focus();
     }
 
     function closeForm() {
         editing = null;
+        formSnapshot = null;
         const form = $('[data-ee-form]');
         form.className = 'hidden';
         form.innerHTML = '';
@@ -738,6 +842,25 @@ export function mountEventEditor(root, { onPlanningChanged }) {
     }
 
     // ------------------------------------------------------------------ TMDB, image, métadonnées
+    /** « Durée réelle » pré-remplie depuis TMDB (durée du film, ou somme des épisodes de la ligne). */
+    async function fillTmdbRuntime(button) {
+        const draft = draftFromForm();
+        if (!draft.name) { toast('Renseignez d’abord le titre.', 'err'); return; }
+        button.disabled = true;
+        try {
+            const r = await api('/api/v1/editor/tmdb/runtime', { method: 'POST', json: draft });
+            if (!r.found) { toast(r.reason || 'Durée introuvable sur TMDB.', 'err'); return; }
+            const hhmm = `${String(Math.floor(r.minutes / 60)).padStart(2, '0')}:${String(r.minutes % 60).padStart(2, '0')}`;
+            $('[data-ee-field="duration_raw"]').value = hhmm;
+            renderPreview();
+            toast(`Durée TMDB : ${hhmm} (${r.title}${r.occurrences > 1 ? `, ${r.occurrences} séances` : ''}), à ajuster si la séance a duré plus longtemps`);
+        } catch (err) {
+            toast(err.message, 'err');
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     async function searchTmdb() {
         const q = $('[data-ee-tmdb-q]').value.trim() || $('[data-ee-field="name"]').value.trim();
         const box = $('[data-ee-tmdb-results]');
@@ -835,10 +958,21 @@ export function mountEventEditor(root, { onPlanningChanged }) {
     root.addEventListener('input', (e) => {
         if (e.target.matches('[data-ee-search]')) { query = e.target.value; render(); return; }
         if (e.target.matches('[data-ee-check-new], [data-ee-meta-value], [data-ee-tmdb-q], [data-ee-quick], [data-ee-report-reason]')) return;
-        if (e.target.closest('[data-ee-form]')) renderPreview();
+        if (e.target.closest('[data-ee-form]')) { renderPreview(); updateDirty(); }
     });
 
     root.addEventListener('keydown', (e) => {
+        if (editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            $('[data-ee-save]')?.click();
+            return;
+        }
+        if (editing && e.key === 'Escape' && e.target.closest('[data-ee-form]')) {
+            e.preventDefault();
+            e.stopPropagation(); // sinon Échap fermerait aussi tout l'Espace Admin
+            requestClose();
+            return;
+        }
         if (e.key !== 'Enter') return;
         if (e.target.matches('[data-ee-quick]')) { e.preventDefault(); $('[data-ee-quick-go]').click(); }
         else if (e.target.matches('[data-ee-tmdb-q]')) { e.preventDefault(); searchTmdb(); }
@@ -1004,7 +1138,21 @@ export function mountEventEditor(root, { onPlanningChanged }) {
 
         const editBtn = t.closest('[data-ee-edit]');
         if (editBtn && !t.closest('[data-ee-select]')) { openForm(rows.find(r => r.id === Number(editBtn.dataset.eeEdit))); return; }
-        if (t.closest('[data-ee-close]')) { closeForm(); return; }
+        if (t.closest('[data-ee-close]')) { requestClose(); return; }
+        const typeChip = t.closest('[data-ee-type-chip]');
+        if (typeChip) {
+            const sel = $('[data-ee-field="type"]');
+            sel.value = sel.value === typeChip.dataset.eeTypeChip ? '' : typeChip.dataset.eeTypeChip;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            syncTypeChips();
+            renderPreview();
+            updateDirty();
+            return;
+        }
+        const when = t.closest('[data-ee-when]');
+        if (when) { applyWhen(when.dataset.eeWhen); return; }
+        const dur = t.closest('[data-ee-dur]');
+        if (dur) { $('[data-ee-field="duration_raw"]').value = dur.dataset.eeDur; renderPreview(); updateDirty(); return; }
         if (t.closest('[data-ee-history-toggle]')) {
             const box = $('[data-ee-history]');
             if (box && !box.classList.contains('hidden')) { box.className = 'hidden'; return; }
@@ -1046,6 +1194,8 @@ export function mountEventEditor(root, { onPlanningChanged }) {
             return;
         }
         if (t.closest('[data-ee-tmdb-go]')) { searchTmdb(); return; }
+        const runtimeBtn = t.closest('[data-ee-tmdb-runtime]');
+        if (runtimeBtn) { e.preventDefault(); fillTmdbRuntime(runtimeBtn); return; }
         const pick = t.closest('[data-ee-tmdb-pick]');
         if (pick) {
             upsertMetaLine('tmdb', pick.dataset.eeTmdbPick);
@@ -1190,6 +1340,24 @@ export function mountEventEditor(root, { onPlanningChanged }) {
     loadSide();
     connectStream();
     return {
-        refresh() { load(); connectStream(); }
+        /** Résolue après le premier chargement des lignes. */
+        ready,
+        refresh() { load(); connectStream(); },
+
+        /** Ouvre le formulaire d'une ligne (depuis le calendrier ou une fiche). */
+        async openRow(id) {
+            await ready;
+            let row = rows.find(r => r.id === id);
+            if (!row) { await load(); row = rows.find(r => r.id === id); }
+            if (!row) { toast('Événement introuvable (supprimé entre-temps ?).', 'err'); return; }
+            if (editing && editing.id !== id && isDirty() && !window.confirm('Abandonner les modifications en cours ?')) return;
+            openForm(row);
+        },
+
+        /** Formulaire de création prérempli (date du créneau cliqué, copie d'un événement...). */
+        openNew(extra = {}) {
+            if (editing && isDirty() && !window.confirm('Abandonner les modifications en cours ?')) return;
+            openForm(blankRow({ checklist: defaultChecklist(), ...extra }));
+        }
     };
 }

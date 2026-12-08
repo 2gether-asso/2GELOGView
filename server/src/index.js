@@ -18,6 +18,12 @@ await migrate(db);
 
 const app = await buildApp({ db, env, logger: { level: process.env.LOG_LEVEL || 'info' } });
 const stopJobs = startJobs(app, env);
+// Commandes slash : (re)déclarées à chaque démarrage, pour suivre les évolutions du code.
+if (app.services.bot.configured && app.services.discord.botConfigured) {
+    app.services.bot.register()
+        .then(r => app.log.info(`Commandes Discord déclarées : ${r.registered.join(', ')}`))
+        .catch(err => app.log.warn({ err }, 'Déclaration des commandes Discord échouée'));
+}
 
 const shutdown = async () => {
     stopJobs();
